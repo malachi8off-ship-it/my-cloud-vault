@@ -16,7 +16,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
 
     const mediaList = await env.DB.prepare(`
-      SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64
+      SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, COALESCE(uploaded_by, 'Malachi') AS uploaded_by
       FROM media
       WHERE album_id = ?
       ORDER BY taken_at DESC

@@ -8,6 +8,7 @@ export const CHUNK_SIZE = 19 * 1024 * 1024; // 19 MB in bytes
 
 export interface UploadOptions {
   concurrency?: number; // 1 - 4 workers, default 3
+  uploadedBy?: string;
   onProgress?: (progress: {
     progressBytes: number;
     totalBytes: number;
@@ -24,6 +25,7 @@ export class UploadWorkerPool {
   private fingerprint: string;
   private mediaId: string;
   private albumId: string | null;
+  private uploadedBy: string;
   private concurrency: number;
   private totalChunks: number;
   private abortControllers: Map<number, AbortController> = new Map();
@@ -40,6 +42,7 @@ export class UploadWorkerPool {
     this.fingerprint = `${file.name}_${file.size}_${file.lastModified}`;
     this.mediaId = crypto.randomUUID();
     this.albumId = albumId;
+    this.uploadedBy = options.uploadedBy || 'Malachi';
     this.concurrency = Math.max(1, Math.min(options.concurrency || 3, 4));
     this.totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
     this.onProgress = options.onProgress;
@@ -305,6 +308,7 @@ export class UploadWorkerPool {
         file_size: this.file.size,
         taken_at: this.file.lastModified || Date.now(),
         thumbnail_base64: thumbnailBase64 || null,
+        uploaded_by: this.uploadedBy,
         chunks
       })
     });

@@ -15,6 +15,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       file_size,
       taken_at,
       thumbnail_base64 = null,
+      uploaded_by = 'Malachi',
       chunks = []
     } = body;
 
@@ -33,10 +34,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // D1 Batch insertion:
     // 1. Insert into media
     // 2. Insert into media_chunks
+    const safeUploadedBy = (uploaded_by && String(uploaded_by).trim()) || 'Malachi';
+
     const stmts: D1PreparedStatement[] = [
       env.DB.prepare(`
-        INSERT INTO media (id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO media (id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, uploaded_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         id,
         album_id || null,
@@ -47,7 +50,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         uploadedAt,
         isChunked,
         totalChunks,
-        thumbnail_base64 || null
+        thumbnail_base64 || null,
+        safeUploadedBy
       )
     ];
 
@@ -83,7 +87,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         taken_at: mediaTakenAt,
         uploaded_at: uploadedAt,
         is_chunked: isChunked,
-        total_chunks: totalChunks
+        total_chunks: totalChunks,
+        uploaded_by: safeUploadedBy
       }
     }, 201, corsHeaders);
   } catch (err: any) {

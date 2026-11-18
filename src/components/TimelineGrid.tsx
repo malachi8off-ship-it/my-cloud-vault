@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon } from 'lucide-react';
-import { MediaItem } from '../types';
+import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon, User, CheckSquare, Square } from 'lucide-react';
+import { MediaItem, UserProfile } from '../types';
 import { MediaCard } from './MediaCard';
 import { StorageStatsBar } from './StorageStatsBar';
 
@@ -12,9 +12,16 @@ interface TimelineGridProps {
   onSearchChange: (q: string) => void;
   mediaTypeFilter: 'all' | 'image' | 'video';
   onMediaTypeChange: (type: 'all' | 'image' | 'video') => void;
+  uploaderFilter: string;
+  onUploaderChange: (uploader: string) => void;
+  profiles: UserProfile[];
   startDate: string;
   endDate: string;
   onDateChange: (start: string, end: string) => void;
+  // Selection mode for batch actions / phone restore
+  selectedMediaIds?: Set<string>;
+  onToggleSelectMedia?: (id: string) => void;
+  selectionMode?: boolean;
 }
 
 export const TimelineGrid: React.FC<TimelineGridProps> = ({
@@ -25,9 +32,15 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
   onSearchChange,
   mediaTypeFilter,
   onMediaTypeChange,
+  uploaderFilter,
+  onUploaderChange,
+  profiles,
   startDate,
   endDate,
-  onDateChange
+  onDateChange,
+  selectedMediaIds = new Set(),
+  onToggleSelectMedia,
+  selectionMode = false
 }) => {
   const [columns, setColumns] = useState<3 | 4 | 5>(3);
   const [showFilters, setShowFilters] = useState(false);
@@ -60,13 +73,23 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
     5: 'grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8'
   }[columns];
 
+  // Distinct uploaders list (from profiles and actual media)
+  const availableUploaders = useMemo(() => {
+    const names = new Set<string>();
+    profiles.forEach(p => names.add(p.name));
+    media.forEach(m => {
+      if (m.uploaded_by) names.add(m.uploaded_by);
+    });
+    return Array.from(names);
+  }, [profiles, media]);
+
   return (
     <div className="pb-24">
       {/* Search and Filters Bar */}
       <div className="sticky top-14 md:top-16 z-20 bg-vault-950/90 backdrop-blur-md border-b border-vault-850 px-4 py-3">
-        <div className="flex items-center gap-2 max-w-5xl mx-auto">
+        <div className="flex flex-wrap items-center gap-2 max-w-5xl mx-auto">
           {/* Instant Search Input */}
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               type="text"
@@ -83,6 +106,20 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
                 <X className="h-4 w-4" />
               </button>
             )}
+          </div>
+
+          {/* Uploaded By Filter Dropdown */}
+          <div className="relative flex items-center">
+            <select
+              value={uploaderFilter}
+              onChange={(e) => onUploaderChange(e.target.value)}
+              className="h-9 rounded-xl bg-vault-900 border border-vault-800 px-3 text-xs font-medium text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+            >
+              <option value="all">All Uploaders</option>
+              {availableUploaders.map(name => (
+                <option key={name} value={name}>By {name}</option>
+              ))}
+            </select>
           </div>
 
           {/* Media Type Filter Chips */}
@@ -186,8 +223,8 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
             </div>
             <h3 className="text-lg font-semibold text-white">No Media Found</h3>
             <p className="mt-1 text-sm text-slate-400">
-              {searchQuery || startDate || endDate
-                ? 'Try adjusting your search filters or dates.'
+              {searchQuery || startDate || endDate || uploaderFilter !== 'all'
+                ? 'Try adjusting your search filters, uploader, or dates.'
                 : 'Upload photos and videos or enable Android Auto-Sync to get started.'}
             </p>
           </div>
@@ -210,6 +247,9 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
                       key={item.id}
                       media={item}
                       onClick={() => onSelectMedia(item)}
+                      selected={selectedMediaIds.has(item.id)}
+                      onSelect={() => onToggleSelectMedia?.(item.id)}
+                      selectionMode={selectionMode}
                     />
                   ))}
                 </div>

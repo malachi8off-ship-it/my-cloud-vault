@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS media (
     is_chunked INTEGER DEFAULT 0,
     total_chunks INTEGER DEFAULT 1,
     thumbnail_base64 TEXT,
+    uploaded_by TEXT DEFAULT 'Malachi',
     FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE SET NULL
 );
 
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 -- Indexes for high-performance queries
 CREATE INDEX IF NOT EXISTS idx_media_album_id ON media(album_id);
+CREATE INDEX IF NOT EXISTS idx_media_uploaded_by ON media(uploaded_by);
 CREATE INDEX IF NOT EXISTS idx_media_taken_at ON media(taken_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_uploaded_at ON media(uploaded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_file_name_size ON media(file_name, file_size);

@@ -12,7 +12,8 @@ import {
   Layers,
   FolderPlus,
   Play,
-  Film
+  Film,
+  User
 } from 'lucide-react';
 import { MediaItem, Album } from '../types';
 import { ApiClient } from '../services/api';
@@ -115,7 +116,13 @@ export const Lightbox: React.FC<LightboxProps> = ({
             <X className="h-5 w-5" />
           </button>
           <div className="hidden sm:block">
-            <h3 className="text-sm font-semibold truncate max-w-xs md:max-w-md">{currentMedia.file_name}</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold truncate max-w-xs md:max-w-md">{currentMedia.file_name}</h3>
+              <span className="flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-medium text-blue-300">
+                <User className="h-2.5 w-2.5" />
+                {currentMedia.uploaded_by || 'Malachi'}
+              </span>
+            </div>
             <span className="text-xs text-slate-400">
               {currentIndex + 1} of {allMedia.length}
             </span>
@@ -286,6 +293,16 @@ export const Lightbox: React.FC<LightboxProps> = ({
               <div>
                 <span className="text-slate-400 block">File Size</span>
                 <span className="font-medium text-slate-200">{formatBytes(currentMedia.file_size)}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <User className="h-4 w-4 text-amber-400 shrink-0" />
+              <div>
+                <span className="text-slate-400 block">Uploaded By</span>
+                <span className="font-medium text-slate-200">
+                  {currentMedia.uploaded_by || 'Malachi'}
+                </span>
               </div>
             </div>
 

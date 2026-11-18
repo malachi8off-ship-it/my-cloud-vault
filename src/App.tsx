@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './hooks/useAuth';
 import { TransferProvider, useTransfer } from './hooks/useTransfer';
 import { ApiClient } from './services/api';
-import { MediaItem, Album } from './types';
+import { MediaItem, Album, UserProfile } from './types';
+import { ProfileService } from './services/profile';
 
 import { Navigation, TabType } from './components/Navigation';
 import { TimelineGrid } from './components/TimelineGrid';
@@ -16,16 +17,26 @@ import { BackupSettings } from './components/BackupSettings';
 import { StorageStatsBar } from './components/StorageStatsBar';
 import { AuthModal } from './components/AuthModal';
 import { PublicShareView } from './components/PublicShareView';
+import { ProfilePickerModal } from './components/ProfilePickerModal';
+import { PhoneRestoreWizard } from './components/PhoneRestoreWizard';
 
 import { LogOut, Sliders, Shield } from 'lucide-react';
 
 function VaultApp() {
   const { isAuthenticated, loading: authLoading, login, logout } = useAuth();
-  const { queueUploads, concurrency, setConcurrency } = useTransfer();
+  const { queueUploads, queueBatchDownloads, concurrency, setConcurrency } = useTransfer();
 
   // Navigation & Views
   const [currentTab, setCurrentTab] = useState<TabType>('photos');
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
+
+  // Profile Management
+  const [activeProfile, setActiveProfile] = useState<UserProfile>(() => ProfileService.getActiveProfile());
+  const [profiles, setProfiles] = useState<UserProfile[]>(() => ProfileService.getProfiles());
+  const [showProfilePicker, setShowProfilePicker] = useState<boolean>(() => {
+    // Show on initial session if not explicitly picked yet in this session
+    return !sessionStorage.getItem('cloudvault_profile_picked');
+  });
 
   // Media Data
   const [media, setMedia] = useState<MediaItem[]>([]);
@@ -36,8 +47,13 @@ function VaultApp() {
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'image' | 'video'>('all');
+  const [uploaderFilter, setUploaderFilter] = useState<string>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+
+  // Selective Restore & Multi-select Checkboxes
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedManualIds, setSelectedManualIds] = useState<Set<string>>(new Set());
 
   // Modals & Drawers
   const [activeLightboxMedia, setActiveLightboxMedia] = useState<MediaItem | null>(null);
@@ -46,6 +62,16 @@ function VaultApp() {
   // Hidden File Input
   const fileInputRef = useRef<HTMLInputElement>(null);
   const targetUploadAlbumIdRef = useRef<string | null>(null);
+
+  // Sync profile events
+  useEffect(() => {
+    const handleProfileChange = (e: CustomEvent<UserProfile>) => {
+      setActiveProfile(e.detail);
+      setProfiles(ProfileService.getProfiles());
+    };
+    window.addEventListener('vault-profile-changed' as any, handleProfileChange as any);
+    return () => window.removeEventListener('vault-profile-changed' as any, handleProfileChange as any);
+  }, []);
 
   // Public Share route check (e.g. /s/:token)
   const pathname = window.location.pathname;
@@ -62,6 +88,7 @@ function VaultApp() {
       const params = new URLSearchParams();
       if (searchQuery) params.set('q', searchQuery);
       if (mediaTypeFilter !== 'all') params.set('type', mediaTypeFilter);
+      if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
       if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
       if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
       params.set('limit', '200');
@@ -74,7 +101,7 @@ function VaultApp() {
     } finally {
       setLoadingMedia(false);
     }
-  }, [isAuthenticated, searchQuery, mediaTypeFilter, startDate, endDate]);
+  }, [isAuthenticated, searchQuery, mediaTypeFilter, uploaderFilter, startDate, endDate]);
 
   // Load Albums
   const loadAlbums = useCallback(async () => {
@@ -116,9 +143,21 @@ function VaultApp() {
   const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length > 0) {
-      queueUploads(files, targetUploadAlbumIdRef.current);
+      queueUploads(files, targetUploadAlbumIdRef.current, activeProfile.name);
     }
     e.target.value = '';
+  };
+
+  const handleToggleSelectMedia = (id: string) => {
+    setSelectedManualIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
   };
 
   const handleCreateAlbum = async (name: string) => {
@@ -190,6 +229,8 @@ function VaultApp() {
           setCurrentTab(tab);
         }}
         onOpenUpload={() => handleOpenUpload(null)}
+        activeProfile={activeProfile}
+        onOpenProfilePicker={() => setShowProfilePicker(true)}
       />
 
       {/* Main Tab Views */}
@@ -198,17 +239,29 @@ function VaultApp() {
           <TimelineGrid
             media={media}
             loading={loadingMedia}
-            onSelectMedia={(item) => setActiveLightboxMedia(item)}
+            onSelectMedia={(item) => {
+              if (selectionMode) {
+                handleToggleSelectMedia(item.id);
+              } else {
+                setActiveLightboxMedia(item);
+              }
+            }}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             mediaTypeFilter={mediaTypeFilter}
             onMediaTypeChange={setMediaTypeFilter}
+            uploaderFilter={uploaderFilter}
+            onUploaderChange={setUploaderFilter}
+            profiles={profiles}
             startDate={startDate}
             endDate={endDate}
             onDateChange={(start, end) => {
               setStartDate(start);
               setEndDate(end);
             }}
+            selectedMediaIds={selectedManualIds}
+            onToggleSelectMedia={handleToggleSelectMedia}
+            selectionMode={selectionMode}
           />
         )}
 
@@ -238,11 +291,26 @@ function VaultApp() {
           <div className="max-w-4xl mx-auto px-4 py-8 pb-28 space-y-8">
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-white">Settings & Synchronization</h1>
-              <p className="text-sm text-slate-400">Configure background camera roll sync, storage engine, and disaster recovery</p>
+              <p className="text-sm text-slate-400">Configure background camera roll sync, selective phone restore, and storage</p>
             </div>
 
             {/* Storage Statistics Widget */}
             <StorageStatsBar variant="detailed" />
+
+            {/* Selective Phone-Switch Restore Wizard */}
+            <PhoneRestoreWizard
+              media={media}
+              albums={albums}
+              profiles={profiles}
+              selectedManualIds={selectedManualIds}
+              onEnterManualSelect={() => {
+                setSelectionMode(true);
+                setCurrentTab('photos');
+              }}
+              onStartRestore={(itemsToRestore) => {
+                queueBatchDownloads(itemsToRestore, 2);
+              }}
+            />
 
             {/* Android Auto-Sync Panel */}
             <AutoSyncSettings albums={albums} />
@@ -329,6 +397,22 @@ function VaultApp() {
 
       {/* Floating Transfer Manager Drawer */}
       <TransferDrawer />
+
+      {/* Netflix-Style Family Profile Picker Modal */}
+      {showProfilePicker && (
+        <ProfilePickerModal
+          canDismiss={true}
+          onSelectProfile={(profile) => {
+            setActiveProfile(profile);
+            sessionStorage.setItem('cloudvault_profile_picked', 'true');
+            setShowProfilePicker(false);
+          }}
+          onDismiss={() => {
+            sessionStorage.setItem('cloudvault_profile_picked', 'true');
+            setShowProfilePicker(false);
+          }}
+        />
+      )}
     </div>
   );
 }

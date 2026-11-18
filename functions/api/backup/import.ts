@@ -29,8 +29,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     for (const m of media) {
       stmts.push(
         env.DB.prepare(`
-          INSERT OR REPLACE INTO media (id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT OR REPLACE INTO media (id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, uploaded_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
           m.id,
           m.album_id || null,
@@ -41,7 +41,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           m.uploaded_at,
           m.is_chunked ?? 0,
           m.total_chunks ?? 1,
-          m.thumbnail_base64 || null
+          m.thumbnail_base64 || null,
+          m.uploaded_by || 'Malachi'
         )
       );
     }

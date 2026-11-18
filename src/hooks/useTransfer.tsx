@@ -9,8 +9,9 @@ interface TransferContextType {
   setIsDrawerOpen: (open: boolean) => void;
   concurrency: number;
   setConcurrency: (val: number) => void;
-  queueUploads: (files: File[], targetAlbumId?: string | null) => void;
+  queueUploads: (files: File[], targetAlbumId?: string | null, uploadedBy?: string) => void;
   startDownload: (media: MediaItem, isShareToken?: string) => void;
+  queueBatchDownloads: (items: MediaItem[], maxConcurrent?: number) => void;
   pauseTransfer: (id: string) => void;
   resumeTransfer: (id: string) => void;
   cancelTransfer: (id: string) => void;
@@ -41,7 +42,6 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
   // Online / Offline recovery
   useEffect(() => {
     const handleOnline = () => {
-      // Automatically resume running or paused tasks
       transfers.forEach(t => {
         if (t.status === 'paused') {
           resumeTransfer(t.id);
@@ -62,6 +62,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
 
     const pool = new UploadWorkerPool(task.fileRef, task.targetAlbumId, {
       concurrency,
+      uploadedBy: task.uploadedBy,
       onProgress: (p) => {
         updateTask(task.id, {
           progressBytes: p.progressBytes,
@@ -90,7 +91,6 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
           progressBytes: task.totalBytes,
           speedBytesPerSec: 0
         });
-        // Dispatch event for UI timeline refresh
         window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
       }
     } catch (err: any) {
@@ -106,7 +106,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     }
   }, [concurrency, updateTask]);
 
-  const queueUploads = useCallback((files: File[], targetAlbumId: string | null = null) => {
+  const queueUploads = useCallback((files: File[], targetAlbumId: string | null = null, uploadedBy: string = 'Malachi') => {
     if (files.length === 0) return;
 
     const newTasks: TransferTask[] = files.map(file => {
@@ -125,12 +125,12 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
         totalChunks,
         completedChunks: 0,
         fileRef: file,
-        targetAlbumId
+        targetAlbumId,
+        uploadedBy
       };
     });
 
     setTransfers(prev => {
-      // Filter out duplicates already in transfer list
       const existingIds = new Set(prev.map(t => t.id));
       const fresh = newTasks.filter(t => !existingIds.has(t.id));
       return [...prev, ...fresh];
@@ -138,7 +138,6 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
 
     setIsDrawerOpen(true);
 
-    // Trigger upload execution
     newTasks.forEach(task => {
       startNextUpload(task);
     });
@@ -201,6 +200,89 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     }
   }, [concurrency, updateTask]);
 
+  // Batch queue download for restore (processes files sequentially or 2 at a time for mobile RAM safety)
+  const queueBatchDownloads = useCallback(async (items: MediaItem[], maxConcurrent = 2) => {
+    if (items.length === 0) return;
+
+    setIsDrawerOpen(true);
+
+    // Initial batch tasks state
+    const batchTasks: TransferTask[] = items.map(media => ({
+      id: `dl_${media.id}`,
+      type: 'download',
+      fileName: media.file_name,
+      fileSize: media.file_size,
+      mimeType: media.mime_type,
+      status: 'queued',
+      progressBytes: 0,
+      totalBytes: media.file_size,
+      speedBytesPerSec: 0,
+      totalChunks: media.total_chunks || 1,
+      completedChunks: 0,
+      mediaRef: media
+    }));
+
+    setTransfers(prev => {
+      const existingIds = new Set(prev.map(t => t.id));
+      const fresh = batchTasks.filter(t => !existingIds.has(t.id));
+      return [...fresh, ...prev];
+    });
+
+    // Execute through queue with bounded concurrency (default 2)
+    let queueIdx = 0;
+    const worker = async () => {
+      while (queueIdx < items.length) {
+        const item = items[queueIdx++];
+        if (!item) break;
+        const id = `dl_${item.id}`;
+
+        updateTask(id, { status: 'running' });
+
+        const pool = new DownloadWorkerPool(item, {
+          concurrency: 2, // 2 parallel chunk workers per file
+          onProgress: (p) => {
+            updateTask(id, {
+              progressBytes: p.progressBytes,
+              speedBytesPerSec: p.speedBytesPerSec,
+              completedChunks: p.completedChunks,
+              status: 'running'
+            });
+          }
+        });
+
+        downloadPools.current.set(id, pool);
+
+        try {
+          await pool.start();
+          updateTask(id, {
+            status: 'completed',
+            progressBytes: item.file_size,
+            speedBytesPerSec: 0
+          });
+        } catch (err: any) {
+          if (err.message !== 'Download cancelled') {
+            updateTask(id, {
+              status: 'error',
+              error: err.message,
+              speedBytesPerSec: 0
+            });
+          }
+        } finally {
+          downloadPools.current.delete(id);
+        }
+
+        // Brief delay between files so mobile browser garbage collector releases memory
+        await new Promise(r => setTimeout(r, 600));
+      }
+    };
+
+    const runners: Promise<void>[] = [];
+    const poolSize = Math.min(maxConcurrent, items.length);
+    for (let i = 0; i < poolSize; i++) {
+      runners.push(worker());
+    }
+  }, [updateTask]);
+
   const pauseTransfer = useCallback((id: string) => {
     const uploadPool = uploadPools.current.get(id);
     if (uploadPool) {
@@ -254,6 +336,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       setConcurrency,
       queueUploads,
       startDownload,
+      queueBatchDownloads,
       pauseTransfer,
       resumeTransfer,
       cancelTransfer,

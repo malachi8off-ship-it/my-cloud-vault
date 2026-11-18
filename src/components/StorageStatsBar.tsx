@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { HardDrive, Image as ImageIcon, Film, Layers, Infinity, RefreshCw } from 'lucide-react';
+import { HardDrive, Image as ImageIcon, Film, Layers, Infinity, RefreshCw, Users, User } from 'lucide-react';
 import { StorageStats } from '../types';
 import { ApiClient } from '../services/api';
 
@@ -150,6 +150,45 @@ export const StorageStatsBar: React.FC<StorageStatsBarProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Per-Person Storage Breakdown */}
+        {stats?.byUploader && stats.byUploader.length > 0 && (
+          <div className="pt-3 border-t border-vault-850 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
+              <Users className="h-3.5 w-3.5 text-blue-400" />
+              <span>Family Member Storage Breakdown</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+              {stats.byUploader.map((u) => {
+                const { value: uValue, unit: uUnit } = formatBytes(u.totalBytes);
+                const percent = stats.totalBytes > 0
+                  ? Math.round((u.totalBytes / stats.totalBytes) * 100)
+                  : 0;
+
+                return (
+                  <div
+                    key={u.name}
+                    className="flex items-center justify-between rounded-xl bg-vault-950/80 border border-vault-850 p-2.5 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600/10 text-blue-400 shrink-0">
+                        <User className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-200 block truncate">{u.name}</span>
+                        <span className="text-[10px] text-slate-500">{u.totalFiles} files</span>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-mono font-bold text-white text-xs">{uValue} {uUnit}</span>
+                      <span className="block text-[10px] text-blue-400 font-medium">{percent}% of vault</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

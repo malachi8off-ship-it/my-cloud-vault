@@ -1,6 +1,7 @@
 import React from 'react';
-import { Images, FolderHeart, UploadCloud, Settings, ArrowUpCircle } from 'lucide-react';
+import { Images, FolderHeart, UploadCloud, Settings, ArrowUpCircle, User } from 'lucide-react';
 import { useTransfer } from '../hooks/useTransfer';
+import { UserProfile } from '../types';
 
 export type TabType = 'photos' | 'albums' | 'settings';
 
@@ -8,12 +9,16 @@ interface NavigationProps {
   currentTab: TabType;
   onSelectTab: (tab: TabType) => void;
   onOpenUpload: () => void;
+  activeProfile: UserProfile;
+  onOpenProfilePicker: () => void;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({
   currentTab,
   onSelectTab,
-  onOpenUpload
+  onOpenUpload,
+  activeProfile,
+  onOpenProfilePicker
 }) => {
   const { totalActiveCount, setIsDrawerOpen } = useTransfer();
 
@@ -29,21 +34,33 @@ export const Navigation: React.FC<NavigationProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Mobile Profile Badge */}
+          <button
+            onClick={onOpenProfilePicker}
+            className="flex items-center gap-1.5 rounded-full bg-vault-900 border border-vault-750 py-1 pl-1.5 pr-2.5 text-xs text-slate-200 active:scale-95 transition-all shadow-sm"
+            title="Switch Family Profile"
+          >
+            <div className={`flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-tr ${activeProfile.avatarColor} text-white`}>
+              <User className="h-3 w-3" />
+            </div>
+            <span className="font-medium truncate max-w-[65px]">{activeProfile.name}</span>
+          </button>
+
           {totalActiveCount > 0 && (
             <button
               onClick={() => setIsDrawerOpen(true)}
-              className="flex items-center gap-1.5 rounded-full bg-blue-600/20 border border-blue-500/30 px-2.5 py-1 text-xs font-medium text-blue-400 animate-pulse"
+              className="flex items-center gap-1.5 rounded-full bg-blue-600/20 border border-blue-500/30 px-2 py-1 text-xs font-medium text-blue-400 animate-pulse"
             >
               <ArrowUpCircle className="h-3.5 w-3.5" />
-              <span>{totalActiveCount} active</span>
+              <span>{totalActiveCount}</span>
             </button>
           )}
 
           <button
             onClick={onOpenUpload}
-            className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20 active:scale-95 transition-transform"
+            className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20 active:scale-95 transition-transform"
           >
-            <UploadCloud className="h-5 w-5" />
+            <UploadCloud className="h-4 w-4" />
           </button>
         </div>
       </header>
@@ -58,7 +75,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             <div>
               <span className="text-xl font-bold tracking-tight text-white">CloudVault</span>
               <span className="ml-2 text-xs font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/20">
-                PWA + Native
+                Family Cloud
               </span>
             </div>
           </div>
@@ -101,6 +118,21 @@ export const Navigation: React.FC<NavigationProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
+          {/* Profile Switcher Badge */}
+          <button
+            onClick={onOpenProfilePicker}
+            className="flex items-center gap-2 rounded-xl bg-vault-900 border border-vault-800 hover:border-vault-700 py-1.5 pl-2 pr-3 text-xs text-slate-200 transition-all hover:bg-vault-850 shadow-sm"
+            title="Switch Family Profile"
+          >
+            <div className={`flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-tr ${activeProfile.avatarColor} text-white shadow`}>
+              <User className="h-3.5 w-3.5" />
+            </div>
+            <div className="text-left">
+              <span className="block text-[10px] text-slate-400 leading-none">Uploading as</span>
+              <span className="block text-xs font-semibold text-slate-100 leading-tight">{activeProfile.name}</span>
+            </div>
+          </button>
+
           {totalActiveCount > 0 && (
             <button
               onClick={() => setIsDrawerOpen(true)}

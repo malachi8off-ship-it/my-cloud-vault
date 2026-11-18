@@ -9,7 +9,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   try {
     const media = await env.DB.prepare(
-      'SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64 FROM media WHERE id = ?'
+      'SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, COALESCE(uploaded_by, \'Malachi\') AS uploaded_by FROM media WHERE id = ?'
     ).bind(mediaId).first<MediaRecord>();
 
     if (!media) {

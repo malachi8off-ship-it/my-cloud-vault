@@ -19,6 +19,7 @@ export interface MediaRecord {
   is_chunked: number;
   total_chunks: number;
   thumbnail_base64: string | null;
+  uploaded_by?: string;
 }
 
 export interface MediaChunkRecord {

@@ -9,6 +9,7 @@ export interface MediaItem {
   is_chunked: number;
   total_chunks: number;
   thumbnail_base64: string | null;
+  uploaded_by?: string;
   chunks?: MediaChunk[];
 }
 
@@ -61,6 +62,7 @@ export interface TransferTask {
   fileRef?: File; // for uploads
   mediaRef?: MediaItem; // for downloads
   targetAlbumId?: string | null;
+  uploadedBy?: string;
 }
 
 export interface StoredChunkMeta {
@@ -86,6 +88,12 @@ export interface SyncLogEntry {
   error?: string;
 }
 
+export interface UploaderStat {
+  name: string;
+  totalBytes: number;
+  totalFiles: number;
+}
+
 export interface StorageStats {
   totalBytes: number;
   totalFiles: number;
@@ -94,4 +102,11 @@ export interface StorageStats {
   videoBytes: number;
   videoCount: number;
   totalChunks: number;
+  byUploader?: UploaderStat[];
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  avatarColor: string; // Tailwind color class or hex
 }

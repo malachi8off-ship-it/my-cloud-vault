@@ -215,10 +215,11 @@ export class DownloadWorkerPool {
     a.download = this.media.file_name;
     document.body.appendChild(a);
     a.click();
+    // 60-second delay before revoking to give mobile WebViews & Android browsers enough time to complete saving
     setTimeout(() => {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    }, 2000);
+    }, 60000);
 
     // Purge temporary IDB cache
     await IdbService.clearDownloadChunks(this.media.id);

@@ -9,18 +9,24 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   try {
     const q = (url.searchParams.get('q') || '').trim();
     const albumId = url.searchParams.get('album_id');
+    const uploader = (url.searchParams.get('uploaded_by') || '').trim();
     const type = url.searchParams.get('type'); // 'image', 'video', 'all'
     const startDate = url.searchParams.get('startDate'); // timestamp
     const endDate = url.searchParams.get('endDate');     // timestamp
     const limit = Math.min(parseInt(url.searchParams.get('limit') || '100', 10), 500);
     const offset = parseInt(url.searchParams.get('offset') || '0', 10);
 
-    let query = 'SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64 FROM media WHERE 1=1';
+    let query = 'SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, COALESCE(uploaded_by, \'Malachi\') AS uploaded_by FROM media WHERE 1=1';
     const params: any[] = [];
 
     if (q) {
       query += ' AND file_name LIKE ?';
       params.push(`%${q}%`);
+    }
+
+    if (uploader && uploader !== 'all') {
+      query += ' AND COALESCE(uploaded_by, \'Malachi\') = ?';
+      params.push(uploader);
     }
 
     if (albumId) {

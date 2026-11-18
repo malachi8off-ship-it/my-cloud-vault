@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Layers, Film } from 'lucide-react';
+import { Play, Layers, Film, User } from 'lucide-react';
 import { MediaItem } from '../types';
 
 interface MediaCardProps {
@@ -27,6 +27,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   selectionMode = false
 }) => {
   const isVideo = media.mime_type.toLowerCase().startsWith('video/');
+  const uploaderName = media.uploaded_by || 'Malachi';
 
   return (
     <div
@@ -52,19 +53,25 @@ export const MediaCard: React.FC<MediaCardProps> = ({
       )}
 
       {/* Gradient overlay for bottom badges */}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-60 group-hover:opacity-80 transition-opacity" />
+      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-60 group-hover:opacity-85 transition-opacity" />
 
-      {/* Video Indicator */}
-      {isVideo && (
-        <div className="absolute left-2 top-2 flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-md px-1.5 py-0.5 text-[10px] font-semibold text-white">
-          <Play className="h-3 w-3 fill-white" />
-          <span>VIDEO</span>
+      {/* Top Left Badges: Video indicator + Uploader Pill */}
+      <div className="absolute left-2 top-2 flex flex-col gap-1 items-start">
+        {isVideo && (
+          <div className="flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-md px-1.5 py-0.5 text-[10px] font-semibold text-white">
+            <Play className="h-3 w-3 fill-white" />
+            <span>VIDEO</span>
+          </div>
+        )}
+        <div className="flex items-center gap-1 rounded-md bg-vault-950/75 border border-vault-700/60 backdrop-blur-md px-1.5 py-0.5 text-[10px] font-medium text-slate-200 shadow-sm">
+          <User className="h-2.5 w-2.5 text-blue-400" />
+          <span className="truncate max-w-[80px]">{uploaderName}</span>
         </div>
-      )}
+      </div>
 
       {/* Chunked Indicator (For Files > 19 MB) */}
       {media.is_chunked === 1 && (
-        <div className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-blue-600/80 backdrop-blur-md px-1.5 py-0.5 text-[10px] font-medium text-white">
+        <div className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-blue-600/80 backdrop-blur-md px-1.5 py-0.5 text-[10px] font-medium text-white shadow-sm">
           <Layers className="h-3 w-3" />
           <span>{media.total_chunks} parts</span>
         </div>
@@ -83,10 +90,10 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             e.stopPropagation();
             onSelect?.();
           }}
-          className={`absolute left-2 bottom-6 flex h-5 w-5 items-center justify-center rounded-full border transition-all ${
+          className={`absolute left-2 bottom-7 flex h-5 w-5 items-center justify-center rounded-full border transition-all ${
             selected
-              ? 'border-blue-500 bg-blue-600 text-white'
-              : 'border-white/60 bg-black/40 text-transparent'
+              ? 'border-blue-500 bg-blue-600 text-white shadow-md'
+              : 'border-white/60 bg-black/40 text-transparent hover:border-white'
           }`}
         >
           <div className="h-2 w-2 rounded-full bg-white" />
