@@ -37,6 +37,7 @@ export class TelegramService {
     const safeFileName = fileName && fileName.trim() ? fileName.trim() : 'chunk.bin';
     const formData = new FormData();
     formData.append('chat_id', this.chatId);
+    formData.append('disable_notification', 'true');
     // Explicitly pass fileName parameter so Telegram receives a valid file part
     formData.append('document', fileBlob, safeFileName);
     if (caption) {
