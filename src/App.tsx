@@ -1,0 +1,337 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useAuth } from './hooks/useAuth';
+import { TransferProvider, useTransfer } from './hooks/useTransfer';
+import { ApiClient } from './services/api';
+import { MediaItem, Album } from './types';
+
+import { Navigation, TabType } from './components/Navigation';
+import { TimelineGrid } from './components/TimelineGrid';
+import { Lightbox } from './components/Lightbox';
+import { TransferDrawer } from './components/TransferDrawer';
+import { ShareModal } from './components/ShareModal';
+import { AlbumGrid } from './components/AlbumGrid';
+import { AlbumDetail } from './components/AlbumDetail';
+import { AutoSyncSettings } from './components/AutoSyncSettings';
+import { BackupSettings } from './components/BackupSettings';
+import { AuthModal } from './components/AuthModal';
+import { PublicShareView } from './components/PublicShareView';
+
+import { LogOut, Sliders, Shield } from 'lucide-react';
+
+function VaultApp() {
+  const { isAuthenticated, loading: authLoading, login, logout } = useAuth();
+  const { queueUploads, concurrency, setConcurrency } = useTransfer();
+
+  // Navigation & Views
+  const [currentTab, setCurrentTab] = useState<TabType>('photos');
+  const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
+
+  // Media Data
+  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [albums, setAlbums] = useState<Album[]>([]);
+  const [loadingMedia, setLoadingMedia] = useState(false);
+  const [loadingAlbums, setLoadingAlbums] = useState(false);
+
+  // Search & Filter State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'image' | 'video'>('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  // Modals & Drawers
+  const [activeLightboxMedia, setActiveLightboxMedia] = useState<MediaItem | null>(null);
+  const [shareMedia, setShareMedia] = useState<MediaItem | null>(null);
+
+  // Hidden File Input
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const targetUploadAlbumIdRef = useRef<string | null>(null);
+
+  // Public Share route check (e.g. /s/:token)
+  const pathname = window.location.pathname;
+  if (pathname.startsWith('/s/')) {
+    const token = pathname.substring(3).replace(/\/$/, '');
+    return <PublicShareView token={token} />;
+  }
+
+  // Load Media
+  const loadMedia = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setLoadingMedia(true);
+    try {
+      const params = new URLSearchParams();
+      if (searchQuery) params.set('q', searchQuery);
+      if (mediaTypeFilter !== 'all') params.set('type', mediaTypeFilter);
+      if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
+      if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
+      params.set('limit', '200');
+
+      const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json() as any;
+        setMedia(data.items || []);
+      }
+    } finally {
+      setLoadingMedia(false);
+    }
+  }, [isAuthenticated, searchQuery, mediaTypeFilter, startDate, endDate]);
+
+  // Load Albums
+  const loadAlbums = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setLoadingAlbums(true);
+    try {
+      const res = await ApiClient.fetchWithAuth('/api/albums');
+      if (res.ok) {
+        const data = await res.json() as Album[];
+        setAlbums(data);
+      }
+    } finally {
+      setLoadingAlbums(false);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      loadMedia();
+      loadAlbums();
+    }
+  }, [isAuthenticated, loadMedia, loadAlbums]);
+
+  // Listen for media uploaded event (from upload engine or background sync)
+  useEffect(() => {
+    const handleUploaded = () => {
+      loadMedia();
+      loadAlbums();
+    };
+    window.addEventListener('vault-media-uploaded', handleUploaded);
+    return () => window.removeEventListener('vault-media-uploaded', handleUploaded);
+  }, [loadMedia, loadAlbums]);
+
+  const handleOpenUpload = (albumId: string | null = null) => {
+    targetUploadAlbumIdRef.current = albumId;
+    fileInputRef.current?.click();
+  };
+
+  const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      queueUploads(files, targetUploadAlbumIdRef.current);
+    }
+    e.target.value = '';
+  };
+
+  const handleCreateAlbum = async (name: string) => {
+    const res = await ApiClient.fetchWithAuth('/api/albums', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name })
+    });
+    if (res.ok) {
+      await loadAlbums();
+    }
+  };
+
+  const handleDeleteAlbum = async (id: string) => {
+    await ApiClient.fetchWithAuth(`/api/albums/${id}`, { method: 'DELETE' });
+    await loadAlbums();
+    await loadMedia();
+  };
+
+  const handleDeleteMedia = async (id: string) => {
+    await ApiClient.fetchWithAuth(`/api/media/${id}`, { method: 'DELETE' });
+    setMedia(prev => prev.filter(m => m.id !== id));
+    await loadAlbums();
+  };
+
+  const handleUpdateMediaAlbum = async (mediaId: string, albumId: string | null) => {
+    await ApiClient.fetchWithAuth(`/api/media/${mediaId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ album_id: albumId })
+    });
+    setMedia(prev => prev.map(m => m.id === mediaId ? { ...m, album_id: albumId } : m));
+    await loadAlbums();
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-vault-950 text-slate-400">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+          <p className="text-xs">Authenticating Vault...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <AuthModal onLogin={login} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-vault-950 text-slate-100 selection:bg-blue-600 selection:text-white">
+      {/* Hidden File Input for Native & Browser File Selection */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*"
+        onChange={handleFilesSelected}
+        className="hidden"
+      />
+
+      {/* Main Navigation */}
+      <Navigation
+        currentTab={currentTab}
+        onSelectTab={(tab) => {
+          setSelectedAlbum(null);
+          setCurrentTab(tab);
+        }}
+        onOpenUpload={() => handleOpenUpload(null)}
+      />
+
+      {/* Main Tab Views */}
+      <main>
+        {currentTab === 'photos' && (
+          <TimelineGrid
+            media={media}
+            loading={loadingMedia}
+            onSelectMedia={(item) => setActiveLightboxMedia(item)}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            mediaTypeFilter={mediaTypeFilter}
+            onMediaTypeChange={setMediaTypeFilter}
+            startDate={startDate}
+            endDate={endDate}
+            onDateChange={(start, end) => {
+              setStartDate(start);
+              setEndDate(end);
+            }}
+          />
+        )}
+
+        {currentTab === 'albums' && (
+          selectedAlbum ? (
+            <AlbumDetail
+              album={selectedAlbum}
+              onBack={() => {
+                setSelectedAlbum(null);
+                loadAlbums();
+              }}
+              onSelectMedia={(item) => setActiveLightboxMedia(item)}
+              onDeleteAlbum={handleDeleteAlbum}
+              onUploadToAlbum={(id) => handleOpenUpload(id)}
+            />
+          ) : (
+            <AlbumGrid
+              albums={albums}
+              loading={loadingAlbums}
+              onSelectAlbum={(album) => setSelectedAlbum(album)}
+              onCreateAlbum={handleCreateAlbum}
+            />
+          )
+        )}
+
+        {currentTab === 'settings' && (
+          <div className="max-w-4xl mx-auto px-4 py-8 pb-28 space-y-8">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-white">Settings & Synchronization</h1>
+              <p className="text-sm text-slate-400">Configure background camera roll sync, storage engine, and disaster recovery</p>
+            </div>
+
+            {/* Android Auto-Sync Panel */}
+            <AutoSyncSettings albums={albums} />
+
+            {/* Disaster Recovery Backups */}
+            <BackupSettings />
+
+            {/* Engine Concurrency Settings */}
+            <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600/20 text-blue-400">
+                  <Sliders className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-white text-sm">Upload & Download Concurrency Pool</h3>
+                  <p className="text-xs text-slate-400">Adjust parallel workers (staggered ~1.5s with 429 backoff)</p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-3 rounded-xl bg-vault-950 border border-vault-850">
+                <span className="text-xs text-slate-300">Concurrent Workers:</span>
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4].map(num => (
+                    <button
+                      key={num}
+                      onClick={() => setConcurrency(num)}
+                      className={`h-8 w-8 rounded-lg text-xs font-semibold transition-all ${
+                        concurrency === num
+                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                          : 'bg-vault-850 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Account & Security */}
+            <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10 text-red-400">
+                  <Shield className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-white text-sm">Session Security</h3>
+                  <p className="text-xs text-slate-400">Lock your vault session on this device</p>
+                </div>
+              </div>
+
+              <button
+                onClick={logout}
+                className="flex items-center gap-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 px-4 py-2 text-xs font-semibold text-red-400 transition-colors"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Lock Vault</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Fullscreen Lightbox */}
+      {activeLightboxMedia && (
+        <Lightbox
+          media={activeLightboxMedia}
+          allMedia={media}
+          albums={albums}
+          onClose={() => setActiveLightboxMedia(null)}
+          onOpenShare={(m) => setShareMedia(m)}
+          onDeleteMedia={handleDeleteMedia}
+          onUpdateMediaAlbum={handleUpdateMediaAlbum}
+        />
+      )}
+
+      {/* Expiring Share Link Modal */}
+      {shareMedia && (
+        <ShareModal
+          media={shareMedia}
+          onClose={() => setShareMedia(null)}
+        />
+      )}
+
+      {/* Floating Transfer Manager Drawer */}
+      <TransferDrawer />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <TransferProvider>
+      <VaultApp />
+    </TransferProvider>
+  );
+}

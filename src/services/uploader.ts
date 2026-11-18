@@ -1,0 +1,326 @@
+// Parallel Resumable Upload Engine (19 MB Chunking for Files > 2 GB)
+import { ApiClient } from './api';
+import { IdbService } from './idb';
+import { generateThumbnail } from './thumbnail';
+import { StoredChunkMeta, TransferTask } from '../types';
+
+export const CHUNK_SIZE = 19 * 1024 * 1024; // 19 MB in bytes
+
+export interface UploadOptions {
+  concurrency?: number; // 1 - 4 workers, default 3
+  onProgress?: (progress: {
+    progressBytes: number;
+    totalBytes: number;
+    speedBytesPerSec: number;
+    completedChunks: number;
+    totalChunks: number;
+    percentage: number;
+  }) => void;
+  onDuplicateSkipped?: () => void;
+}
+
+export class UploadWorkerPool {
+  private file: File;
+  private fingerprint: string;
+  private mediaId: string;
+  private albumId: string | null;
+  private concurrency: number;
+  private totalChunks: number;
+  private abortControllers: Map<number, AbortController> = new Map();
+  private isPaused = false;
+  private isCancelled = false;
+  private onProgress?: UploadOptions['onProgress'];
+
+  // Speed calculation
+  private lastProgressBytes = 0;
+  private lastProgressTime = Date.now();
+  private speedWindow: number[] = [];
+
+  constructor(file: File, albumId: string | null = null, options: UploadOptions = {}) {
+    this.file = file;
+    this.fingerprint = `${file.name}_${file.size}_${file.lastModified}`;
+    this.mediaId = crypto.randomUUID();
+    this.albumId = albumId;
+    this.concurrency = Math.max(1, Math.min(options.concurrency || 3, 4));
+    this.totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    this.onProgress = options.onProgress;
+  }
+
+  getFingerprint(): string {
+    return this.fingerprint;
+  }
+
+  getMediaId(): string {
+    return this.mediaId;
+  }
+
+  /**
+   * Run duplicate check
+   */
+  async checkDuplicate(): Promise<boolean> {
+    try {
+      const res = await ApiClient.fetchWithAuth('/api/media/check-duplicate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          file_name: this.file.name,
+          file_size: this.file.size
+        })
+      });
+
+      if (res.ok) {
+        const data = await res.json() as any;
+        return !!data.exists;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Start or resume the parallel chunk upload
+   */
+  async start(): Promise<{ mediaId: string; duplicate?: boolean }> {
+    this.isPaused = false;
+    this.isCancelled = false;
+
+    // 1. Check duplicate
+    const isDuplicate = await this.checkDuplicate();
+    if (isDuplicate) {
+      return { mediaId: '', duplicate: true };
+    }
+
+    // 2. Read already uploaded chunks from IndexedDB
+    const existingChunks = await IdbService.getUploadChunks(this.fingerprint);
+    const completedIndices = new Set(existingChunks.map(c => c.chunk_index));
+    const completedChunksMap = new Map<number, StoredChunkMeta>();
+    existingChunks.forEach(c => completedChunksMap.set(c.chunk_index, c));
+
+    // Calculate initial progress
+    let uploadedBytes = 0;
+    for (const c of existingChunks) {
+      uploadedBytes += c.chunk_size;
+    }
+    this.lastProgressBytes = uploadedBytes;
+    this.lastProgressTime = Date.now();
+    this.reportProgress(uploadedBytes, completedChunksMap.size);
+
+    // 3. Queue remaining chunks
+    const pendingIndices: number[] = [];
+    for (let i = 0; i < this.totalChunks; i++) {
+      if (!completedIndices.has(i)) {
+        pendingIndices.push(i);
+      }
+    }
+
+    // If all chunks already uploaded, commit directly
+    if (pendingIndices.length === 0) {
+      await this.commitMedia(Array.from(completedChunksMap.values()));
+      await IdbService.clearUploadChunks(this.fingerprint);
+      return { mediaId: this.mediaId };
+    }
+
+    // 4. Generate thumbnail in parallel while upload starts
+    const thumbnailPromise = generateThumbnail(this.file);
+
+    // 5. Worker pool execution
+    let currentPendingIndex = 0;
+    const workerPromises: Promise<void>[] = [];
+
+    const runWorker = async (workerId: number) => {
+      // Stagger start by workerId * 1500ms
+      if (workerId > 0) {
+        await new Promise(r => setTimeout(r, workerId * 1500));
+      }
+
+      while (currentPendingIndex < pendingIndices.length) {
+        if (this.isPaused || this.isCancelled) return;
+
+        const chunkIndex = pendingIndices[currentPendingIndex++];
+        if (chunkIndex === undefined) break;
+
+        await this.uploadSingleChunkWithBackoff(chunkIndex, (meta) => {
+          completedChunksMap.set(meta.chunk_index, meta);
+          uploadedBytes += meta.chunk_size;
+          this.reportProgress(uploadedBytes, completedChunksMap.size);
+        });
+      }
+    };
+
+    const activeWorkerCount = Math.min(this.concurrency, pendingIndices.length);
+    for (let w = 0; w < activeWorkerCount; w++) {
+      workerPromises.push(runWorker(w));
+    }
+
+    await Promise.all(workerPromises);
+
+    if (this.isCancelled) {
+      await IdbService.clearUploadChunks(this.fingerprint);
+      throw new Error('Upload cancelled by user');
+    }
+
+    if (this.isPaused) {
+      return { mediaId: this.mediaId };
+    }
+
+    // Verify all chunks are done
+    if (completedChunksMap.size < this.totalChunks) {
+      throw new Error(`Incomplete upload: ${completedChunksMap.size}/${this.totalChunks} chunks`);
+    }
+
+    // 6. Complete and commit
+    const thumbnailResult = await thumbnailPromise;
+    const allChunksSorted = Array.from(completedChunksMap.values()).sort((a, b) => a.chunk_index - b.chunk_index);
+
+    await this.commitMedia(allChunksSorted, thumbnailResult.base64);
+
+    // Clear IndexedDB cache for this file
+    await IdbService.clearUploadChunks(this.fingerprint);
+
+    return { mediaId: this.mediaId };
+  }
+
+  /**
+   * Upload a single chunk with HTTP 429 exponential backoff
+   */
+  private async uploadSingleChunkWithBackoff(
+    chunkIndex: number,
+    onSuccess: (meta: StoredChunkMeta) => void
+  ): Promise<void> {
+    const startByte = chunkIndex * CHUNK_SIZE;
+    const endByte = Math.min(this.file.size, startByte + CHUNK_SIZE);
+    const chunkBlob = this.file.slice(startByte, endByte);
+
+    let attempt = 0;
+    const maxAttempts = 8;
+    let delayMs = 1000;
+
+    while (attempt < maxAttempts) {
+      if (this.isPaused || this.isCancelled) return;
+
+      const controller = new AbortController();
+      this.abortControllers.set(chunkIndex, controller);
+
+      try {
+        const formData = new FormData();
+        formData.append('file', chunkBlob, `${this.file.name}.part${chunkIndex}`);
+        formData.append('file_name', this.file.name);
+        formData.append('chunk_index', String(chunkIndex));
+        formData.append('total_chunks', String(this.totalChunks));
+
+        const res = await ApiClient.fetchWithAuth('/api/media/chunk', {
+          method: 'POST',
+          body: formData,
+          signal: controller.signal
+        });
+
+        this.abortControllers.delete(chunkIndex);
+
+        if (res.status === 429) {
+          // Handle Telegram Rate Limit
+          const retryHeader = res.headers.get('Retry-After');
+          const retryAfterSec = retryHeader ? parseInt(retryHeader, 10) : 5;
+          const waitTime = (retryAfterSec * 1000) + Math.random() * 500;
+          await new Promise(r => setTimeout(r, waitTime));
+          attempt++;
+          continue;
+        }
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({})) as any;
+          throw new Error(errData.error || `Chunk ${chunkIndex} failed with HTTP ${res.status}`);
+        }
+
+        const data = await res.json() as any;
+        const chunkMeta: StoredChunkMeta = {
+          chunk_index: data.chunk_index,
+          telegram_file_id: data.telegram_file_id,
+          telegram_message_id: data.telegram_message_id,
+          chunk_size: data.chunk_size
+        };
+
+        // Persist to IndexedDB
+        await IdbService.saveUploadChunk(this.fingerprint, chunkMeta);
+        onSuccess(chunkMeta);
+        return;
+      } catch (err: any) {
+        this.abortControllers.delete(chunkIndex);
+        if (err.name === 'AbortError') return;
+
+        attempt++;
+        if (attempt >= maxAttempts) {
+          throw new Error(`Chunk ${chunkIndex} failed after ${maxAttempts} attempts: ${err.message}`);
+        }
+
+        // Exponential backoff with jitter
+        await new Promise(r => setTimeout(r, delayMs + Math.random() * 500));
+        delayMs *= 2;
+      }
+    }
+  }
+
+  private async commitMedia(chunks: StoredChunkMeta[], thumbnailBase64?: string): Promise<void> {
+    const res = await ApiClient.fetchWithAuth('/api/media/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: this.mediaId,
+        album_id: this.albumId,
+        file_name: this.file.name,
+        mime_type: this.file.type || 'application/octet-stream',
+        file_size: this.file.size,
+        taken_at: this.file.lastModified || Date.now(),
+        thumbnail_base64: thumbnailBase64 || null,
+        chunks
+      })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({})) as any;
+      throw new Error(err.error || 'Failed to complete media upload');
+    }
+  }
+
+  private reportProgress(currentBytes: number, completedCount: number): void {
+    if (!this.onProgress) return;
+
+    const now = Date.now();
+    const timeDelta = (now - this.lastProgressTime) / 1000;
+    let speedBytesPerSec = 0;
+
+    if (timeDelta > 0.5) {
+      const bytesDelta = currentBytes - this.lastProgressBytes;
+      speedBytesPerSec = Math.max(0, Math.round(bytesDelta / timeDelta));
+      this.lastProgressBytes = currentBytes;
+      this.lastProgressTime = now;
+    }
+
+    const percentage = Math.min(100, Math.round((currentBytes / this.file.size) * 100));
+
+    this.onProgress({
+      progressBytes: currentBytes,
+      totalBytes: this.file.size,
+      speedBytesPerSec,
+      completedChunks: completedCount,
+      totalChunks: this.totalChunks,
+      percentage
+    });
+  }
+
+  pause(): void {
+    this.isPaused = true;
+    for (const ctrl of this.abortControllers.values()) {
+      ctrl.abort();
+    }
+    this.abortControllers.clear();
+  }
+
+  cancel(): void {
+    this.isCancelled = true;
+    for (const ctrl of this.abortControllers.values()) {
+      ctrl.abort();
+    }
+    this.abortControllers.clear();
+  }
+}

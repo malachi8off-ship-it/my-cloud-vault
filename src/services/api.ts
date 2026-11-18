@@ -1,0 +1,107 @@
+import { Capacitor } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
+
+const TOKEN_KEY = 'cloudvault_auth_token';
+
+// In Capacitor or standalone PWA, VITE_API_BASE_URL can point to https://your-vault.pages.dev
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+export class ApiClient {
+  private static cachedToken: string | null = null;
+
+  static async getToken(): Promise<string | null> {
+    if (this.cachedToken) return this.cachedToken;
+    try {
+      const { value } = await Preferences.get({ key: TOKEN_KEY });
+      this.cachedToken = value;
+      return value;
+    } catch {
+      return null;
+    }
+  }
+
+  static async setToken(token: string): Promise<void> {
+    this.cachedToken = token;
+    await Preferences.set({ key: TOKEN_KEY, value: token });
+  }
+
+  static async clearToken(): Promise<void> {
+    this.cachedToken = null;
+    await Preferences.remove({ key: TOKEN_KEY });
+  }
+
+  static getFullUrl(path: string): string {
+    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    return `${API_BASE_URL}${cleanPath}`;
+  }
+
+  static async fetchWithAuth(path: string, options: RequestInit = {}): Promise<Response> {
+    const url = this.getFullUrl(path);
+    const headers = new Headers(options.headers || {});
+
+    // In Capacitor native or if token is stored, send Bearer token
+    const token = await this.getToken();
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    // Always include credentials for cookies on same-origin web
+    const fetchOptions: RequestInit = {
+      ...options,
+      headers,
+      credentials: options.credentials || 'include'
+    };
+
+    const response = await fetch(url, fetchOptions);
+
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent('vault-unauthorized'));
+    }
+
+    return response;
+  }
+
+  static async login(pinOrPassword: string): Promise<{ success: boolean; token?: string; error?: string }> {
+    try {
+      const res = await fetch(this.getFullUrl('/api/auth/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ password: pinOrPassword.trim() })
+      });
+
+      const data = await res.json() as any;
+      if (!res.ok || !data.success) {
+        return { success: false, error: data.error || 'Login failed' };
+      }
+
+      if (data.token) {
+        await this.setToken(data.token);
+      }
+
+      return { success: true, token: data.token };
+    } catch (err: any) {
+      return { success: false, error: err.message || 'Network error during login' };
+    }
+  }
+
+  static async checkAuth(): Promise<boolean> {
+    try {
+      const res = await this.fetchWithAuth('/api/auth/check');
+      if (res.ok) {
+        const data = await res.json() as any;
+        return !!data.authenticated;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  static async logout(): Promise<void> {
+    try {
+      await this.fetchWithAuth('/api/auth/logout', { method: 'POST' });
+    } catch {}
+    await this.clearToken();
+  }
+}

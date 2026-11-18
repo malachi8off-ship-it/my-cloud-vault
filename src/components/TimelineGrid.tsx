@@ -1,0 +1,219 @@
+import React, { useState, useMemo } from 'react';
+import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon } from 'lucide-react';
+import { MediaItem } from '../types';
+import { MediaCard } from './MediaCard';
+
+interface TimelineGridProps {
+  media: MediaItem[];
+  loading: boolean;
+  onSelectMedia: (item: MediaItem) => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  mediaTypeFilter: 'all' | 'image' | 'video';
+  onMediaTypeChange: (type: 'all' | 'image' | 'video') => void;
+  startDate: string;
+  endDate: string;
+  onDateChange: (start: string, end: string) => void;
+}
+
+export const TimelineGrid: React.FC<TimelineGridProps> = ({
+  media,
+  loading,
+  onSelectMedia,
+  searchQuery,
+  onSearchChange,
+  mediaTypeFilter,
+  onMediaTypeChange,
+  startDate,
+  endDate,
+  onDateChange
+}) => {
+  const [columns, setColumns] = useState<3 | 4 | 5>(3);
+  const [showFilters, setShowFilters] = useState(false);
+
+  // Group media by Month and Year: e.g. "November 2026", "October 2026"
+  const groupedSections = useMemo(() => {
+    const sections: { title: string; items: MediaItem[] }[] = [];
+    const sectionMap = new Map<string, MediaItem[]>();
+
+    for (const item of media) {
+      const date = new Date(item.taken_at || item.uploaded_at);
+      const title = date.toLocaleString('default', { month: 'long', year: 'numeric' });
+
+      if (!sectionMap.has(title)) {
+        sectionMap.set(title, []);
+      }
+      sectionMap.get(title)!.push(item);
+    }
+
+    sectionMap.forEach((items, title) => {
+      sections.push({ title, items });
+    });
+
+    return sections;
+  }, [media]);
+
+  const gridColClass = {
+    3: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5',
+    4: 'grid-cols-3 sm:grid-cols-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6',
+    5: 'grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8'
+  }[columns];
+
+  return (
+    <div className="pb-24">
+      {/* Search and Filters Bar */}
+      <div className="sticky top-14 md:top-16 z-20 bg-vault-950/90 backdrop-blur-md border-b border-vault-850 px-4 py-3">
+        <div className="flex items-center gap-2 max-w-5xl mx-auto">
+          {/* Instant Search Input */}
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search filename..."
+              className="w-full bg-vault-900 border border-vault-800 rounded-xl pl-9 pr-8 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => onSearchChange('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Media Type Filter Chips */}
+          <div className="hidden sm:flex items-center gap-1 rounded-xl bg-vault-900 border border-vault-800 p-1">
+            <button
+              onClick={() => onMediaTypeChange('all')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                mediaTypeFilter === 'all' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              All
+            </button>
+            <button
+              onClick={() => onMediaTypeChange('image')}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                mediaTypeFilter === 'image' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ImageIcon className="h-3 w-3" />
+              <span>Photos</span>
+            </button>
+            <button
+              onClick={() => onMediaTypeChange('video')}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                mediaTypeFilter === 'video' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Film className="h-3 w-3" />
+              <span>Videos</span>
+            </button>
+          </div>
+
+          {/* Toggle advanced date filter */}
+          <button
+            onClick={() => setShowFilters(!showFilters)}
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+              showFilters || startDate || endDate
+                ? 'bg-blue-600/15 border-blue-500/40 text-blue-400'
+                : 'bg-vault-900 border-vault-800 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            <span className="hidden sm:inline">Filters</span>
+          </button>
+
+          {/* Grid size toggle */}
+          <button
+            onClick={() => setColumns(prev => prev === 3 ? 4 : prev === 4 ? 5 : 3)}
+            className="flex items-center justify-center rounded-xl bg-vault-900 border border-vault-800 p-2 text-slate-400 hover:text-slate-200"
+            title="Toggle Grid Size"
+          >
+            <Grid className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Date Range Drawer */}
+        {showFilters && (
+          <div className="mt-3 pt-3 border-t border-vault-850 flex flex-wrap items-center gap-3 max-w-5xl mx-auto text-xs">
+            <span className="text-slate-400 flex items-center gap-1">
+              <Calendar className="h-3.5 w-3.5" /> Date Range:
+            </span>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => onDateChange(e.target.value, endDate)}
+              className="bg-vault-900 border border-vault-800 rounded-lg px-2.5 py-1 text-slate-200 focus:outline-none focus:border-blue-500"
+            />
+            <span className="text-slate-500">to</span>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => onDateChange(startDate, e.target.value)}
+              className="bg-vault-900 border border-vault-800 rounded-lg px-2.5 py-1 text-slate-200 focus:outline-none focus:border-blue-500"
+            />
+            {(startDate || endDate) && (
+              <button
+                onClick={() => onDateChange('', '')}
+                className="text-xs text-blue-400 hover:underline"
+              >
+                Clear Dates
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Grid Content */}
+      <div className="max-w-7xl mx-auto px-4 mt-6">
+        {loading && media.length === 0 ? (
+          <div className="py-20 text-center text-slate-400">
+            <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+            <p>Loading your media timeline...</p>
+          </div>
+        ) : media.length === 0 ? (
+          <div className="py-20 text-center">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-vault-900 text-slate-500">
+              <ImageIcon className="h-7 w-7" />
+            </div>
+            <h3 className="text-lg font-semibold text-white">No Media Found</h3>
+            <p className="mt-1 text-sm text-slate-400">
+              {searchQuery || startDate || endDate
+                ? 'Try adjusting your search filters or dates.'
+                : 'Upload photos and videos or enable Android Auto-Sync to get started.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-8">
+            {groupedSections.map((section) => (
+              <section key={section.title} className="space-y-3">
+                <div className="sticky top-28 md:top-32 z-10 py-1 bg-vault-950/80 backdrop-blur-sm">
+                  <h2 className="text-base font-semibold text-slate-200 tracking-tight">
+                    {section.title}
+                    <span className="ml-2 text-xs font-normal text-slate-500">
+                      ({section.items.length})
+                    </span>
+                  </h2>
+                </div>
+
+                <div className={`grid ${gridColClass} gap-2 sm:gap-3`}>
+                  {section.items.map((item) => (
+                    <MediaCard
+                      key={item.id}
+                      media={item}
+                      onClick={() => onSelectMedia(item)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

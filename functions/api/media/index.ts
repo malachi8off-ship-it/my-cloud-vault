@@ -1,0 +1,71 @@
+import { Env, MediaRecord } from '../../utils/db';
+import { getCorsHeaders, jsonResponse } from '../../utils/cors';
+
+export const onRequestGet: PagesFunction<Env> = async (context) => {
+  const { request, env } = context;
+  const corsHeaders = getCorsHeaders(request);
+  const url = new URL(request.url);
+
+  try {
+    const q = (url.searchParams.get('q') || '').trim();
+    const albumId = url.searchParams.get('album_id');
+    const type = url.searchParams.get('type'); // 'image', 'video', 'all'
+    const startDate = url.searchParams.get('startDate'); // timestamp
+    const endDate = url.searchParams.get('endDate');     // timestamp
+    const limit = Math.min(parseInt(url.searchParams.get('limit') || '100', 10), 500);
+    const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+
+    let query = 'SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64 FROM media WHERE 1=1';
+    const params: any[] = [];
+
+    if (q) {
+      query += ' AND file_name LIKE ?';
+      params.push(`%${q}%`);
+    }
+
+    if (albumId) {
+      if (albumId === 'null' || albumId === 'none') {
+        query += ' AND album_id IS NULL';
+      } else {
+        query += ' AND album_id = ?';
+        params.push(albumId);
+      }
+    }
+
+    if (type === 'image') {
+      query += " AND mime_type LIKE 'image/%'";
+    } else if (type === 'video') {
+      query += " AND mime_type LIKE 'video/%'";
+    }
+
+    if (startDate) {
+      const s = parseInt(startDate, 10);
+      if (!isNaN(s)) {
+        query += ' AND taken_at >= ?';
+        params.push(s);
+      }
+    }
+
+    if (endDate) {
+      const e = parseInt(endDate, 10);
+      if (!isNaN(e)) {
+        query += ' AND taken_at <= ?';
+        params.push(e);
+      }
+    }
+
+    query += ' ORDER BY taken_at DESC LIMIT ? OFFSET ?';
+    params.push(limit, offset);
+
+    const result = await env.DB.prepare(query).bind(...params).all<MediaRecord>();
+
+    return jsonResponse({
+      items: result.results || [],
+      offset,
+      limit,
+      hasMore: (result.results?.length || 0) === limit
+    }, 200, corsHeaders);
+  } catch (err: any) {
+    return jsonResponse({ error: err.message || 'Failed to list media' }, 500, corsHeaders);
+  }
+};
