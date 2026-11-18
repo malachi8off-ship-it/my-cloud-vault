@@ -1,5 +1,5 @@
-import { Env } from '../../utils/db';
-import { getCorsHeaders, jsonResponse } from '../../utils/cors';
+import { Env } from '../utils/db';
+import { getCorsHeaders, jsonResponse } from '../utils/cors';
 
 export interface StorageStatsResponse {
   totalBytes: number;
