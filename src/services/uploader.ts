@@ -2,7 +2,7 @@
 import { ApiClient } from './api';
 import { IdbService } from './idb';
 import { generateThumbnail } from './thumbnail';
-import { StoredChunkMeta, TransferTask } from '../types';
+import { StoredChunkMeta } from '../types';
 
 export const CHUNK_SIZE = 19 * 1024 * 1024; // 19 MB in bytes
 
@@ -34,7 +34,6 @@ export class UploadWorkerPool {
   // Speed calculation
   private lastProgressBytes = 0;
   private lastProgressTime = Date.now();
-  private speedWindow: number[] = [];
 
   constructor(file: File, albumId: string | null = null, options: UploadOptions = {}) {
     this.file = file;
@@ -116,7 +115,8 @@ export class UploadWorkerPool {
 
     // If all chunks already uploaded, commit directly
     if (pendingIndices.length === 0) {
-      await this.commitMedia(Array.from(completedChunksMap.values()));
+      const thumbnailResult = await generateThumbnail(this.file);
+      await this.commitMedia(Array.from(completedChunksMap.values()), thumbnailResult.base64);
       await IdbService.clearUploadChunks(this.fingerprint);
       return { mediaId: this.mediaId };
     }
@@ -124,8 +124,9 @@ export class UploadWorkerPool {
     // 4. Generate thumbnail in parallel while upload starts
     const thumbnailPromise = generateThumbnail(this.file);
 
-    // 5. Worker pool execution
+    // 5. Worker pool execution with fail-fast error propagation
     let currentPendingIndex = 0;
+    let fatalError: Error | null = null;
     const workerPromises: Promise<void>[] = [];
 
     const runWorker = async (workerId: number) => {
@@ -135,16 +136,27 @@ export class UploadWorkerPool {
       }
 
       while (currentPendingIndex < pendingIndices.length) {
-        if (this.isPaused || this.isCancelled) return;
+        if (this.isPaused || this.isCancelled || fatalError) return;
 
         const chunkIndex = pendingIndices[currentPendingIndex++];
         if (chunkIndex === undefined) break;
 
-        await this.uploadSingleChunkWithBackoff(chunkIndex, (meta) => {
-          completedChunksMap.set(meta.chunk_index, meta);
-          uploadedBytes += meta.chunk_size;
-          this.reportProgress(uploadedBytes, completedChunksMap.size);
-        });
+        try {
+          await this.uploadSingleChunkWithBackoff(chunkIndex, (meta) => {
+            completedChunksMap.set(meta.chunk_index, meta);
+            uploadedBytes += meta.chunk_size;
+            this.reportProgress(uploadedBytes, completedChunksMap.size);
+          });
+        } catch (err: any) {
+          if (!fatalError && !this.isPaused && !this.isCancelled) {
+            fatalError = err;
+            // Abort all remaining active workers immediately
+            for (const ctrl of this.abortControllers.values()) {
+              ctrl.abort();
+            }
+          }
+          return;
+        }
       }
     };
 
@@ -154,6 +166,10 @@ export class UploadWorkerPool {
     }
 
     await Promise.all(workerPromises);
+
+    if (fatalError) {
+      throw fatalError;
+    }
 
     if (this.isCancelled) {
       await IdbService.clearUploadChunks(this.fingerprint);
@@ -166,7 +182,7 @@ export class UploadWorkerPool {
 
     // Verify all chunks are done
     if (completedChunksMap.size < this.totalChunks) {
-      throw new Error(`Incomplete upload: ${completedChunksMap.size}/${this.totalChunks} chunks`);
+      throw new Error(`Upload incomplete: ${completedChunksMap.size}/${this.totalChunks} chunks uploaded`);
     }
 
     // 6. Complete and commit
@@ -182,7 +198,7 @@ export class UploadWorkerPool {
   }
 
   /**
-   * Upload a single chunk with HTTP 429 exponential backoff
+   * Upload a single chunk with lazy slicing and HTTP 429 exponential backoff
    */
   private async uploadSingleChunkWithBackoff(
     chunkIndex: number,
@@ -190,11 +206,10 @@ export class UploadWorkerPool {
   ): Promise<void> {
     const startByte = chunkIndex * CHUNK_SIZE;
     const endByte = Math.min(this.file.size, startByte + CHUNK_SIZE);
-    const chunkBlob = this.file.slice(startByte, endByte);
 
     let attempt = 0;
-    const maxAttempts = 8;
-    let delayMs = 1000;
+    const maxAttempts = 6;
+    let delayMs = 1200;
 
     while (attempt < maxAttempts) {
       if (this.isPaused || this.isCancelled) return;
@@ -203,8 +218,13 @@ export class UploadWorkerPool {
       this.abortControllers.set(chunkIndex, controller);
 
       try {
+        // Lazily slice only when about to upload to minimize memory retention
+        const chunkBlob = this.file.slice(startByte, endByte);
+        const chunkFileName = `${this.file.name}.part${chunkIndex}`;
+
         const formData = new FormData();
-        formData.append('file', chunkBlob, `${this.file.name}.part${chunkIndex}`);
+        // Explicitly provide filename parameter for the Blob
+        formData.append('file', chunkBlob, chunkFileName);
         formData.append('file_name', this.file.name);
         formData.append('chunk_index', String(chunkIndex));
         formData.append('total_chunks', String(this.totalChunks));
@@ -228,19 +248,32 @@ export class UploadWorkerPool {
         }
 
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({})) as any;
-          throw new Error(errData.error || `Chunk ${chunkIndex} failed with HTTP ${res.status}`);
+          let errorMsg = `Server error HTTP ${res.status}`;
+          try {
+            const errData = await res.json();
+            if (errData && errData.error) {
+              errorMsg = errData.error;
+            }
+          } catch {
+            const text = await res.text().catch(() => '');
+            if (text) errorMsg = text;
+          }
+          throw new Error(errorMsg);
         }
 
         const data = await res.json() as any;
+        if (!data || !data.telegram_file_id) {
+          throw new Error('Invalid response from chunk upload endpoint');
+        }
+
         const chunkMeta: StoredChunkMeta = {
-          chunk_index: data.chunk_index,
+          chunk_index: data.chunk_index !== undefined ? data.chunk_index : chunkIndex,
           telegram_file_id: data.telegram_file_id,
-          telegram_message_id: data.telegram_message_id,
-          chunk_size: data.chunk_size
+          telegram_message_id: data.telegram_message_id || 0,
+          chunk_size: data.chunk_size || (endByte - startByte)
         };
 
-        // Persist to IndexedDB
+        // Persist chunk to IndexedDB
         await IdbService.saveUploadChunk(this.fingerprint, chunkMeta);
         onSuccess(chunkMeta);
         return;
@@ -250,7 +283,7 @@ export class UploadWorkerPool {
 
         attempt++;
         if (attempt >= maxAttempts) {
-          throw new Error(`Chunk ${chunkIndex} failed after ${maxAttempts} attempts: ${err.message}`);
+          throw new Error(`Chunk ${chunkIndex + 1}/${this.totalChunks} failed: ${err.message}`);
         }
 
         // Exponential backoff with jitter
@@ -277,8 +310,12 @@ export class UploadWorkerPool {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({})) as any;
-      throw new Error(err.error || 'Failed to complete media upload');
+      let errorMsg = `Complete failed (HTTP ${res.status})`;
+      try {
+        const err = await res.json();
+        if (err && err.error) errorMsg = err.error;
+      } catch {}
+      throw new Error(errorMsg);
     }
   }
 

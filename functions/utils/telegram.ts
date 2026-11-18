@@ -19,10 +19,10 @@ export class TelegramService {
   private fileBaseUrl: string;
 
   constructor(botToken: string, chatId: string) {
-    this.botToken = botToken;
-    this.chatId = chatId;
-    this.baseUrl = `https://api.telegram.org/bot${botToken}`;
-    this.fileBaseUrl = `https://api.telegram.org/file/bot${botToken}`;
+    this.botToken = botToken.trim();
+    this.chatId = chatId.trim();
+    this.baseUrl = `https://api.telegram.org/bot${this.botToken}`;
+    this.fileBaseUrl = `https://api.telegram.org/file/bot${this.botToken}`;
   }
 
   /**
@@ -34,17 +34,24 @@ export class TelegramService {
     fileName: string,
     caption?: string
   ): Promise<TelegramUploadResult> {
+    const safeFileName = fileName && fileName.trim() ? fileName.trim() : 'chunk.bin';
     const formData = new FormData();
     formData.append('chat_id', this.chatId);
-    formData.append('document', fileBlob, fileName);
+    // Explicitly pass fileName parameter so Telegram receives a valid file part
+    formData.append('document', fileBlob, safeFileName);
     if (caption) {
       formData.append('caption', caption);
     }
 
-    const response = await fetch(`${this.baseUrl}/sendDocument`, {
-      method: 'POST',
-      body: formData
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/sendDocument`, {
+        method: 'POST',
+        body: formData
+      });
+    } catch (networkErr: any) {
+      throw new Error(`Failed to connect to Telegram Bot API: ${networkErr.message || 'Network error'}`);
+    }
 
     if (response.status === 429) {
       const errorJson = await response.json().catch(() => ({})) as any;
@@ -55,14 +62,21 @@ export class TelegramService {
       throw err;
     }
 
-    const data = await response.json() as any;
+    let data: any;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error(`Telegram sendDocument returned invalid non-JSON response (HTTP ${response.status})`);
+    }
+
     if (!data.ok || !data.result) {
-      throw new Error(`Telegram sendDocument failed: ${data.description || 'Unknown error'}`);
+      const desc = data.description || `HTTP ${response.status} from Telegram`;
+      throw new Error(`Telegram API Error: ${desc}`);
     }
 
     const doc = data.result.document;
     if (!doc || !doc.file_id) {
-      throw new Error('Telegram response did not contain document file_id');
+      throw new Error('Telegram sendDocument response did not contain document file_id');
     }
 
     return {
@@ -86,7 +100,13 @@ export class TelegramService {
       throw err;
     }
 
-    const data = await response.json() as any;
+    let data: any;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error(`Telegram getFile returned non-JSON response (HTTP ${response.status})`);
+    }
+
     if (!data.ok || !data.result?.file_path) {
       throw new Error(`Telegram getFile failed: ${data.description || 'File path not found'}`);
     }

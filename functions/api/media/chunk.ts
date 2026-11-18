@@ -6,28 +6,59 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   const corsHeaders = getCorsHeaders(request);
 
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
-    return jsonResponse({ error: 'Telegram credentials not configured on server' }, 500, corsHeaders);
-  }
-
   try {
-    const formData = await request.formData();
-    const file = formData.get('file') as Blob | null;
-    const fileName = (formData.get('file_name') as string) || 'chunk.bin';
+    const botToken = env.TELEGRAM_BOT_TOKEN ? String(env.TELEGRAM_BOT_TOKEN).trim() : '';
+    const chatId = env.TELEGRAM_CHAT_ID ? String(env.TELEGRAM_CHAT_ID).trim() : '';
+
+    if (!botToken) {
+      return jsonResponse({
+        error: 'TELEGRAM_BOT_TOKEN is not configured on Cloudflare Pages secrets'
+      }, 500, corsHeaders);
+    }
+
+    if (!chatId) {
+      return jsonResponse({
+        error: 'TELEGRAM_CHAT_ID is not configured on Cloudflare Pages secrets'
+      }, 500, corsHeaders);
+    }
+
+    const contentType = request.headers.get('content-type') || '';
+    if (!contentType.includes('multipart/form-data')) {
+      return jsonResponse({
+        error: `Expected multipart/form-data content-type, received: ${contentType || 'none'}`
+      }, 400, corsHeaders);
+    }
+
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch (formErr: any) {
+      return jsonResponse({
+        error: `Failed to parse multipart/form-data: ${formErr.message || 'Malformed body'}`
+      }, 400, corsHeaders);
+    }
+
+    const file = formData.get('file');
+    if (!file || typeof (file as any).slice !== 'function') {
+      return jsonResponse({
+        error: 'Missing chunk file data or invalid file Blob received'
+      }, 400, corsHeaders);
+    }
+
+    const fileBlob = file as Blob;
+    const rawFileName = (formData.get('file_name') as string) || (file as any).name || 'chunk.bin';
+    const cleanFileName = rawFileName.replace(/[/\\?%*:|"<>]/g, '_');
     const chunkIndexStr = formData.get('chunk_index') as string;
     const totalChunksStr = formData.get('total_chunks') as string;
-
-    if (!file) {
-      return jsonResponse({ error: 'Missing chunk file data' }, 400, corsHeaders);
-    }
 
     const chunkIndex = parseInt(chunkIndexStr || '0', 10);
     const totalChunks = parseInt(totalChunksStr || '1', 10);
 
-    const caption = `[CloudVault Chunk ${chunkIndex + 1}/${totalChunks}] ${fileName}`;
+    const safeChunkFileName = `${cleanFileName}.part${chunkIndex}`;
+    const caption = `[CloudVault Chunk ${chunkIndex + 1}/${totalChunks}] ${cleanFileName}`;
 
-    const tg = new TelegramService(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
-    const result = await tg.uploadDocument(file, `${fileName}.part${chunkIndex}`, caption);
+    const tg = new TelegramService(botToken, chatId);
+    const result = await tg.uploadDocument(fileBlob, safeChunkFileName, caption);
 
     return jsonResponse({
       success: true,
@@ -45,6 +76,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       }, 429, corsHeaders);
     }
 
-    return jsonResponse({ error: err.message || 'Chunk upload failed' }, 500, corsHeaders);
+    console.error('Error in /api/media/chunk:', err);
+    return jsonResponse({
+      error: err.message || 'Chunk upload failed due to an internal server error'
+    }, 500, corsHeaders);
   }
 };
