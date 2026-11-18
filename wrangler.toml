@@ -4,5 +4,5 @@ pages_build_output_dir = "dist"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "my_cloud_vault_db"
+database_name = "my-cloud-vault-db"
 database_id = "your-d1-database-id-here"
