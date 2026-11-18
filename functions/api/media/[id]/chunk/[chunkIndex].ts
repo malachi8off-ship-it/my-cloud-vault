@@ -1,6 +1,6 @@
-import { Env, MediaRecord, MediaChunkRecord } from '../../../utils/db';
-import { TelegramService } from '../../../utils/telegram';
-import { getCorsHeaders } from '../../../utils/cors';
+import { Env, MediaRecord, MediaChunkRecord } from '../../../../utils/db';
+import { TelegramService } from '../../../../utils/telegram';
+import { getCorsHeaders } from '../../../../utils/cors';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const { request, env, params } = context;

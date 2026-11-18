@@ -5,6 +5,7 @@ interface VaultDB extends DBSchema {
   upload_chunks: {
     key: string; // `${fingerprint}_${chunk_index}`
     value: {
+      key: string;
       fingerprint: string;
       chunk_index: number;
       telegram_file_id: string;
@@ -17,6 +18,7 @@ interface VaultDB extends DBSchema {
   download_chunks: {
     key: string; // `${mediaId}_${chunk_index}`
     value: {
+      key: string;
       mediaId: string;
       chunk_index: number;
       data: ArrayBuffer;
