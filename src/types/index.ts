@@ -85,3 +85,13 @@ export interface SyncLogEntry {
   status: 'synced' | 'duplicate_skipped' | 'failed';
   error?: string;
 }
+
+export interface StorageStats {
+  totalBytes: number;
+  totalFiles: number;
+  photoBytes: number;
+  photoCount: number;
+  videoBytes: number;
+  videoCount: number;
+  totalChunks: number;
+}

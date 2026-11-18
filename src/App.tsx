@@ -13,6 +13,7 @@ import { AlbumGrid } from './components/AlbumGrid';
 import { AlbumDetail } from './components/AlbumDetail';
 import { AutoSyncSettings } from './components/AutoSyncSettings';
 import { BackupSettings } from './components/BackupSettings';
+import { StorageStatsBar } from './components/StorageStatsBar';
 import { AuthModal } from './components/AuthModal';
 import { PublicShareView } from './components/PublicShareView';
 
@@ -141,6 +142,7 @@ function VaultApp() {
     await ApiClient.fetchWithAuth(`/api/media/${id}`, { method: 'DELETE' });
     setMedia(prev => prev.filter(m => m.id !== id));
     await loadAlbums();
+    window.dispatchEvent(new CustomEvent('vault-media-deleted'));
   };
 
   const handleUpdateMediaAlbum = async (mediaId: string, albumId: string | null) => {
@@ -238,6 +240,9 @@ function VaultApp() {
               <h1 className="text-2xl font-bold tracking-tight text-white">Settings & Synchronization</h1>
               <p className="text-sm text-slate-400">Configure background camera roll sync, storage engine, and disaster recovery</p>
             </div>
+
+            {/* Storage Statistics Widget */}
+            <StorageStatsBar variant="detailed" />
 
             {/* Android Auto-Sync Panel */}
             <AutoSyncSettings albums={albums} />

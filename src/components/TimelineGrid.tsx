@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon } from 'lucide-react';
 import { MediaItem } from '../types';
 import { MediaCard } from './MediaCard';
+import { StorageStatsBar } from './StorageStatsBar';
 
 interface TimelineGridProps {
   media: MediaItem[];
@@ -169,7 +170,10 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
       </div>
 
       {/* Grid Content */}
-      <div className="max-w-7xl mx-auto px-4 mt-6">
+      <div className="max-w-7xl mx-auto px-4 mt-4 space-y-5">
+        {/* Compact Storage Statistics Bar */}
+        <StorageStatsBar />
+
         {loading && media.length === 0 ? (
           <div className="py-20 text-center text-slate-400">
             <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />

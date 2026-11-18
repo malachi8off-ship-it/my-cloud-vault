@@ -1,0 +1,53 @@
+import { Env } from '../../utils/db';
+import { getCorsHeaders, jsonResponse } from '../../utils/cors';
+
+export interface StorageStatsResponse {
+  totalBytes: number;
+  totalFiles: number;
+  photoBytes: number;
+  photoCount: number;
+  videoBytes: number;
+  videoCount: number;
+  totalChunks: number;
+}
+
+export const onRequestGet: PagesFunction<Env> = async (context) => {
+  const { request, env } = context;
+  const corsHeaders = getCorsHeaders(request);
+
+  try {
+    const row = await env.DB.prepare(`
+      SELECT
+        COALESCE(SUM(file_size), 0) AS totalBytes,
+        COUNT(*) AS totalFiles,
+        COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS photoBytes,
+        COUNT(CASE WHEN mime_type LIKE 'image/%' THEN 1 END) AS photoCount,
+        COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS videoBytes,
+        COUNT(CASE WHEN mime_type LIKE 'video/%' THEN 1 END) AS videoCount,
+        COALESCE(SUM(total_chunks), 0) AS totalChunks
+      FROM media
+    `).first<{
+      totalBytes: number;
+      totalFiles: number;
+      photoBytes: number;
+      photoCount: number;
+      videoBytes: number;
+      videoCount: number;
+      totalChunks: number;
+    }>();
+
+    const stats: StorageStatsResponse = {
+      totalBytes: Number(row?.totalBytes || 0),
+      totalFiles: Number(row?.totalFiles || 0),
+      photoBytes: Number(row?.photoBytes || 0),
+      photoCount: Number(row?.photoCount || 0),
+      videoBytes: Number(row?.videoBytes || 0),
+      videoCount: Number(row?.videoCount || 0),
+      totalChunks: Number(row?.totalChunks || 0)
+    };
+
+    return jsonResponse(stats, 200, corsHeaders);
+  } catch (err: any) {
+    return jsonResponse({ error: err.message || 'Failed to fetch storage stats' }, 500, corsHeaders);
+  }
+};
