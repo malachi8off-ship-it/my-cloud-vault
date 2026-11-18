@@ -1,5 +1,9 @@
 import { Env, MediaRecord } from '../../utils/db';
-import { getCorsHeaders, jsonResponse } from '../../utils/cors';
+import { getCorsHeaders, handleOptions, jsonResponse } from '../../utils/cors';
+
+export const onRequestOptions: PagesFunction<Env> = async (context) => {
+  return handleOptions(context.request);
+};
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const { request, env } = context;

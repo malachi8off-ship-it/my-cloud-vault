@@ -97,7 +97,12 @@ function VaultApp() {
       if (res.ok) {
         const data = await res.json() as any;
         setMedia(data.items || []);
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        console.error('Failed to load media:', res.status, errJson);
       }
+    } catch (err) {
+      console.error('Error fetching media:', err);
     } finally {
       setLoadingMedia(false);
     }
@@ -112,7 +117,12 @@ function VaultApp() {
       if (res.ok) {
         const data = await res.json() as Album[];
         setAlbums(data);
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        console.error('Failed to load albums:', res.status, errJson);
       }
+    } catch (err) {
+      console.error('Error fetching albums:', err);
     } finally {
       setLoadingAlbums(false);
     }

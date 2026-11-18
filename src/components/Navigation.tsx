@@ -24,44 +24,46 @@ export const Navigation: React.FC<NavigationProps> = ({
 
   return (
     <>
-      {/* Mobile Top App Bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-vault-800/80 bg-vault-950/80 px-4 backdrop-blur-md md:hidden">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/20 text-blue-500">
-            <Images className="h-5 w-5" />
-          </div>
-          <span className="text-lg font-bold tracking-tight text-white">CloudVault</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* Mobile Profile Badge */}
-          <button
-            onClick={onOpenProfilePicker}
-            className="flex items-center gap-1.5 rounded-full bg-vault-900 border border-vault-750 py-1 pl-1.5 pr-2.5 text-xs text-slate-200 active:scale-95 transition-all shadow-sm"
-            title="Switch Family Profile"
-          >
-            <div className={`flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-tr ${activeProfile.avatarColor} text-white`}>
-              <User className="h-3 w-3" />
+      {/* Mobile Top App Bar with Safe Area Inset Support */}
+      <header className="sticky top-0 z-30 flex flex-col border-b border-vault-800/80 bg-vault-950/90 backdrop-blur-md md:hidden pt-[env(safe-area-inset-top,24px)]">
+        <div className="flex h-14 items-center justify-between px-4">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/20 text-blue-500">
+              <Images className="h-5 w-5" />
             </div>
-            <span className="font-medium truncate max-w-[65px]">{activeProfile.name}</span>
-          </button>
+            <span className="text-lg font-bold tracking-tight text-white">CloudVault</span>
+          </div>
 
-          {totalActiveCount > 0 && (
+          <div className="flex items-center gap-2">
+            {/* Mobile Profile Badge */}
             <button
-              onClick={() => setIsDrawerOpen(true)}
-              className="flex items-center gap-1.5 rounded-full bg-blue-600/20 border border-blue-500/30 px-2 py-1 text-xs font-medium text-blue-400 animate-pulse"
+              onClick={onOpenProfilePicker}
+              className="flex items-center gap-1.5 rounded-full bg-vault-900 border border-vault-750 py-1 pl-1.5 pr-2.5 text-xs text-slate-200 active:scale-95 transition-all shadow-sm"
+              title="Switch Family Profile"
             >
-              <ArrowUpCircle className="h-3.5 w-3.5" />
-              <span>{totalActiveCount}</span>
+              <div className={`flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-tr ${activeProfile.avatarColor} text-white`}>
+                <User className="h-3 w-3" />
+              </div>
+              <span className="font-medium truncate max-w-[65px]">{activeProfile.name}</span>
             </button>
-          )}
 
-          <button
-            onClick={onOpenUpload}
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20 active:scale-95 transition-transform"
-          >
-            <UploadCloud className="h-4 w-4" />
-          </button>
+            {totalActiveCount > 0 && (
+              <button
+                onClick={() => setIsDrawerOpen(true)}
+                className="flex items-center gap-1.5 rounded-full bg-blue-600/20 border border-blue-500/30 px-2 py-1 text-xs font-medium text-blue-400 animate-pulse"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                <span>{totalActiveCount}</span>
+              </button>
+            )}
+
+            <button
+              onClick={onOpenUpload}
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-600/20 active:scale-95 transition-transform"
+            >
+              <UploadCloud className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </header>
 

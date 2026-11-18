@@ -33,9 +33,12 @@ export const StorageStatsBar: React.FC<StorageStatsBarProps> = ({
       if (res.ok) {
         const data = await res.json() as StorageStats;
         setStats(data);
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        console.error('Failed to fetch stats:', res.status, errJson);
       }
-    } catch {
-      // Graceful fallback
+    } catch (err) {
+      console.error('Error fetching storage stats:', err);
     } finally {
       setLoading(false);
     }

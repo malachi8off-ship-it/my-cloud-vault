@@ -1,5 +1,9 @@
 import { Env } from '../utils/db';
-import { getCorsHeaders, jsonResponse } from '../utils/cors';
+import { getCorsHeaders, handleOptions, jsonResponse } from '../utils/cors';
+
+export const onRequestOptions: PagesFunction<Env> = async (context) => {
+  return handleOptions(context.request);
+};
 
 export interface UploaderStat {
   name: string;

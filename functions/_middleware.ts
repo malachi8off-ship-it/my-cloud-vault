@@ -6,7 +6,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env, next } = context;
   const url = new URL(request.url);
 
-  // 1. Handle CORS Preflight OPTIONS requests
+  // 1. Handle CORS Preflight OPTIONS requests immediately
   if (request.method === 'OPTIONS') {
     return handleOptions(request);
   }
@@ -24,13 +24,15 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
     if (!isLoginEndpoint && !isPublicShareEndpoint) {
       const token = extractAuthToken(request);
-      const secret = env.APP_PASSWORD || 'default_vault_secret_password';
+      const secret = (env.APP_PASSWORD || '').trim();
 
       const isValid = await verifySessionToken(token, secret);
       if (!isValid) {
         const corsHeaders = getCorsHeaders(request);
         corsHeaders.set('Content-Type', 'application/json');
-        return new Response(JSON.stringify({ error: 'Unauthorized: Invalid or missing session' }), {
+        return new Response(JSON.stringify({
+          error: 'Unauthorized: Invalid or missing session token. Please log in again.'
+        }), {
           status: 401,
           headers: corsHeaders
         });

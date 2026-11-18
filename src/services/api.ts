@@ -15,21 +15,39 @@ export class ApiClient {
     if (this.cachedToken) return this.cachedToken;
     try {
       const { value } = await Preferences.get({ key: TOKEN_KEY });
-      this.cachedToken = value;
-      return value;
-    } catch {
-      return null;
-    }
+      if (value) {
+        this.cachedToken = value;
+        return value;
+      }
+    } catch {}
+
+    // Fallback to localStorage if Preferences is cold
+    try {
+      const localVal = localStorage.getItem(TOKEN_KEY);
+      if (localVal) {
+        this.cachedToken = localVal;
+        return localVal;
+      }
+    } catch {}
+
+    return null;
   }
 
   static async setToken(token: string): Promise<void> {
     this.cachedToken = token;
     await Preferences.set({ key: TOKEN_KEY, value: token });
+    // Also mirror to localStorage for instantaneous synchronous access across tabs/components
+    try {
+      localStorage.setItem(TOKEN_KEY, token);
+    } catch {}
   }
 
   static async clearToken(): Promise<void> {
     this.cachedToken = null;
     await Preferences.remove({ key: TOKEN_KEY });
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {}
   }
 
   static getFullUrl(path: string): string {
