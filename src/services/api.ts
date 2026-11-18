@@ -1,10 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
+import { ProfileService } from './profile';
 
 const TOKEN_KEY = 'cloudvault_auth_token';
 
-// In Capacitor or standalone PWA, VITE_API_BASE_URL can point to https://your-vault.pages.dev
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+// Fallback to https://my-cloud-vault.pages.dev when running natively inside Capacitor if env is not provided
+const RAW_API_URL = import.meta.env.VITE_API_BASE_URL || (Capacitor.isNativePlatform() ? 'https://my-cloud-vault.pages.dev' : '');
+export const API_BASE_URL = RAW_API_URL.replace(/\/$/, '');
 
 export class ApiClient {
   private static cachedToken: string | null = null;
@@ -43,6 +45,12 @@ export class ApiClient {
     const token = await this.getToken();
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    // Attach active family profile name in header for backend auditing & filtering
+    const activeProfile = ProfileService.getActiveProfile();
+    if (activeProfile?.name && !headers.has('X-Uploaded-By')) {
+      headers.set('X-Uploaded-By', activeProfile.name);
     }
 
     // Always include credentials for cookies on same-origin web

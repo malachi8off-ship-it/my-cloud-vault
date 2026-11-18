@@ -54,6 +54,7 @@ public class BackgroundSyncWorker extends Worker {
         String authToken = prefs.getString("authToken", "");
         String targetAlbumName = prefs.getString("targetAlbumName", "Camera Roll");
         String watchedFoldersJson = prefs.getString("watchedFolders", "[\"DCIM/Camera\"]");
+        String uploadedBy = prefs.getString("uploadedBy", "Malachi");
 
         if (apiBaseUrl.isEmpty()) {
             return Result.success();
@@ -82,7 +83,7 @@ public class BackgroundSyncWorker extends Worker {
         } catch (Exception ignored) {}
 
         try {
-            scanAndSyncMediaStore(context, apiBaseUrl, authToken, watchedFolders, targetAlbumName);
+            scanAndSyncMediaStore(context, apiBaseUrl, authToken, watchedFolders, targetAlbumName, uploadedBy);
         } catch (Exception e) {
             e.printStackTrace();
         } finally {
@@ -97,7 +98,8 @@ public class BackgroundSyncWorker extends Worker {
             String apiBaseUrl,
             String authToken,
             List<String> watchedFolders,
-            String targetAlbumName
+            String targetAlbumName,
+            String uploadedBy
     ) {
         ContentResolver cr = context.getContentResolver();
 
@@ -152,7 +154,7 @@ public class BackgroundSyncWorker extends Worker {
                     if (!isWatched && !watchedFolders.isEmpty()) continue;
 
                     Uri contentUri = Uri.withAppendedPath(uri, String.valueOf(id));
-                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, dateModified, apiBaseUrl, authToken);
+                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, dateModified, apiBaseUrl, authToken, uploadedBy);
                     if (synced) {
                         processedCount++;
                     }
@@ -171,7 +173,8 @@ public class BackgroundSyncWorker extends Worker {
             String mimeType,
             long dateModified,
             String apiBaseUrl,
-            String authToken
+            String authToken,
+            String uploadedBy
     ) {
         try {
             // Step 1: Check duplicate
@@ -257,10 +260,12 @@ public class BackgroundSyncWorker extends Worker {
             completeBody.put("file_size", fileSize);
             completeBody.put("taken_at", dateModified);
             completeBody.put("chunks", completedChunks);
+            completeBody.put("uploaded_by", uploadedBy != null ? uploadedBy : "Malachi");
 
             Request completeReq = new Request.Builder()
                     .url(apiBaseUrl + "/api/media/complete")
                     .header("Authorization", "Bearer " + authToken)
+                    .header("X-Uploaded-By", uploadedBy != null ? uploadedBy : "Malachi")
                     .post(RequestBody.create(completeBody.toString(), MediaType.parse("application/json")))
                     .build();
 

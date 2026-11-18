@@ -38,6 +38,7 @@ public class NativeSyncPlugin extends Plugin {
         String targetAlbumName = call.getString("targetAlbumName", "Camera Roll");
         String apiBaseUrl = call.getString("apiBaseUrl", "");
         String authToken = call.getString("authToken", "");
+        String uploadedBy = call.getString("uploadedBy", "Malachi");
 
         // Persist preferences for background worker
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -49,6 +50,7 @@ public class NativeSyncPlugin extends Plugin {
                 .putString("targetAlbumName", targetAlbumName)
                 .putString("apiBaseUrl", apiBaseUrl)
                 .putString("authToken", authToken)
+                .putString("uploadedBy", uploadedBy)
                 .apply();
 
         // WorkManager Constraints

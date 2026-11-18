@@ -2,6 +2,8 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { Network } from '@capacitor/network';
 import { AutoSyncConfig, SyncLogEntry } from '../types';
+import { ProfileService } from './profile';
+import { API_BASE_URL } from './api';
 
 export interface NativeSyncPluginInterface {
   scheduleSync(options: {
@@ -12,6 +14,7 @@ export interface NativeSyncPluginInterface {
     targetAlbumName: string;
     apiBaseUrl: string;
     authToken: string;
+    uploadedBy: string;
   }): Promise<{ success: boolean }>;
   
   cancelSync(): Promise<{ success: boolean }>;
@@ -58,7 +61,8 @@ export class NativeSyncService {
     if (this.isAndroid() && config.enabled) {
       try {
         const { value: token } = await Preferences.get({ key: 'cloudvault_auth_token' });
-        const apiBase = (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '');
+        const apiBase = API_BASE_URL || (import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '');
+        const activeProfile = ProfileService.getActiveProfile();
 
         await NativeSyncPlugin.scheduleSync({
           intervalMinutes: 15,
@@ -67,7 +71,8 @@ export class NativeSyncService {
           watchedFolders: config.watchedFolders,
           targetAlbumName: config.targetAlbumName,
           apiBaseUrl: apiBase,
-          authToken: token || ''
+          authToken: token || '',
+          uploadedBy: activeProfile?.name || 'Malachi'
         });
       } catch (e) {
         console.warn('NativeSyncPlugin scheduleSync not available in web context:', e);
