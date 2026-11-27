@@ -300,7 +300,7 @@ function VaultApp() {
 
       {/* Main Tab Views */}
       <main>
-        <ErrorBoundary fallbackTitle="View Rendering Error">
+        <ErrorBoundary key={currentTab} resetKey={currentTab} fallbackTitle="View Rendering Error">
           {currentTab === 'photos' && (
             <TimelineGrid
               media={media}

@@ -8,6 +8,7 @@ import {
   CheckCircle,
   AlertCircle,
   Play,
+  Pause,
   RotateCw,
   Folder,
   Layers,
