@@ -51,19 +51,45 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
   const [organizing, setOrganizing] = useState(false);
   const [organizeResult, setOrganizeResult] = useState<string | null>(null);
 
+  const safeAlbums = Array.isArray(albums) ? albums : [];
+  const safeWatchedFolders = Array.isArray(config?.watchedFolders) ? config.watchedFolders : [];
+  const safeLogs = Array.isArray(logs) ? logs : [];
+
+  const formatLastSynced = (timestampOrIso: any): string => {
+    if (!timestampOrIso) return 'Never';
+    try {
+      const d = typeof timestampOrIso === 'number'
+        ? new Date(timestampOrIso)
+        : new Date(String(timestampOrIso));
+      if (isNaN(d.getTime()) || d.getTime() <= 0) return 'Never';
+
+      const dateStr = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const timeStr = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      return `${dateStr} at ${timeStr}`;
+    } catch {
+      return 'Never';
+    }
+  };
+
   const refreshSyncStatus = async () => {
     try {
       const cfg = await NativeSyncService.getConfig();
-      setConfig(cfg);
+      if (cfg) {
+        setConfig({
+          ...DEFAULT_SYNC_CONFIG,
+          ...cfg,
+          watchedFolders: Array.isArray(cfg.watchedFolders) ? cfg.watchedFolders : DEFAULT_SYNC_CONFIG.watchedFolders
+        });
+      }
       const status = await NativeSyncService.getStatus();
       if (status && status.lastSyncedAt) {
-        setLastSyncedTime(status.lastSyncedAt);
-      } else if (cfg.lastSyncAt) {
-        setLastSyncedTime(cfg.lastSyncAt);
+        setLastSyncedTime(Number(status.lastSyncedAt) || 0);
+      } else if (cfg && cfg.lastSyncAt) {
+        setLastSyncedTime(Number(cfg.lastSyncAt) || 0);
       }
       setIsPaused(!!status?.isPaused);
       const lg = await NativeSyncService.getLogs();
-      setLogs(lg);
+      setLogs(Array.isArray(lg) ? lg : []);
     } catch (e) {
       console.warn('Failed to refresh sync status:', e);
     }
@@ -287,7 +313,7 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {COMMON_ANDROID_FOLDERS.map(folder => {
-              const selected = config.watchedFolders.includes(folder);
+              const selected = safeWatchedFolders.includes(folder);
               return (
                 <button
                   key={folder}
@@ -331,7 +357,7 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
             className="w-full rounded-xl bg-vault-950 border border-vault-800 px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
           >
             <option value="Camera Roll">Default (Camera Roll)</option>
-            {albums.map(a => (
+            {safeAlbums.map(a => (
               <option key={a.id} value={a.name}>{a.name}</option>
             ))}
           </select>
@@ -342,18 +368,7 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
           <div className="text-xs text-slate-400 flex items-center gap-1.5">
             <Clock className="h-3.5 w-3.5" />
             <span>
-              Last Synced:{' '}
-              {lastSyncedTime
-                ? new Date(lastSyncedTime).toLocaleDateString(undefined, {
-                    month: 'short',
-                    day: 'numeric'
-                  }) + ' at ' + new Date(lastSyncedTime).toLocaleTimeString(undefined, {
-                    hour: 'numeric',
-                    minute: '2-digit'
-                  })
-                : (config.lastSyncAt
-                    ? new Date(config.lastSyncAt).toLocaleString()
-                    : 'Never')}
+              Last Synced: {formatLastSynced(lastSyncedTime || config?.lastSyncAt)}
             </span>
           </div>
 
@@ -407,27 +422,27 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
       {/* Sync Activity Log */}
       <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-3">
         <h4 className="font-semibold text-white text-sm">Recent Sync Activity Log</h4>
-        {logs.length === 0 ? (
+        {safeLogs.length === 0 ? (
           <p className="text-xs text-slate-500 py-4 text-center">No recent sync activity logged</p>
         ) : (
           <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-            {logs.map((log, i) => (
+            {safeLogs.map((log, i) => (
               <div
                 key={i}
                 className="flex items-center justify-between rounded-lg bg-vault-950 border border-vault-850 p-2.5 text-xs"
               >
                 <div className="min-w-0 pr-2">
-                  <p className="font-mono text-slate-200 truncate">{log.fileName}</p>
+                  <p className="font-mono text-slate-200 truncate">{log?.fileName || 'Media file'}</p>
                   <span className="text-[10px] text-slate-500">
-                    {new Date(log.timestamp).toLocaleTimeString()}
+                    {log?.timestamp ? new Date(log.timestamp).toLocaleTimeString() : ''}
                   </span>
                 </div>
                 <div className="shrink-0">
-                  {log.status === 'synced' ? (
+                  {log?.status === 'synced' ? (
                     <span className="flex items-center gap-1 rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
                       <CheckCircle className="h-3 w-3" /> Synced
                     </span>
-                  ) : log.status === 'duplicate_skipped' ? (
+                  ) : log?.status === 'duplicate_skipped' ? (
                     <span className="rounded bg-slate-500/10 border border-slate-500/20 px-2 py-0.5 text-[10px] font-medium text-slate-400">
                       Skipped
                     </span>

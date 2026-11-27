@@ -60,9 +60,18 @@ export const StorageStatsBar: React.FC<StorageStatsBarProps> = ({
     };
   }, [fetchStats]);
 
-  const { value: totalValue, unit: totalUnit } = formatBytes(stats?.totalBytes || 0);
-  const { value: photoValue, unit: photoUnit } = formatBytes(stats?.photoBytes || 0);
-  const { value: videoValue, unit: videoUnit } = formatBytes(stats?.videoBytes || 0);
+  const totalBytesNum = Number(stats?.totalBytes) || 0;
+  const photoBytesNum = Number(stats?.photoBytes) || 0;
+  const videoBytesNum = Number(stats?.videoBytes) || 0;
+  const totalFilesNum = Number(stats?.totalFiles) || 0;
+  const photoCountNum = Number(stats?.photoCount) || 0;
+  const videoCountNum = Number(stats?.videoCount) || 0;
+  const totalChunksNum = Number(stats?.totalChunks) || 0;
+  const safeByUploader = Array.isArray(stats?.byUploader) ? stats.byUploader : [];
+
+  const { value: totalValue, unit: totalUnit } = formatBytes(totalBytesNum);
+  const { value: photoValue, unit: photoUnit } = formatBytes(photoBytesNum);
+  const { value: videoValue, unit: videoUnit } = formatBytes(videoBytesNum);
 
   if (variant === 'detailed') {
     return (
@@ -155,22 +164,23 @@ export const StorageStatsBar: React.FC<StorageStatsBarProps> = ({
         </div>
 
         {/* Per-Person Storage Breakdown */}
-        {stats?.byUploader && stats.byUploader.length > 0 && (
+        {safeByUploader.length > 0 && (
           <div className="pt-3 border-t border-vault-850 space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
               <Users className="h-3.5 w-3.5 text-blue-400" />
               <span>Family Member Storage Breakdown</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-              {stats.byUploader.map((u) => {
-                const { value: uValue, unit: uUnit } = formatBytes(u.totalBytes);
-                const percent = stats.totalBytes > 0
-                  ? Math.round((u.totalBytes / stats.totalBytes) * 100)
+              {safeByUploader.map((u) => {
+                const uBytes = Number(u?.totalBytes) || 0;
+                const { value: uValue, unit: uUnit } = formatBytes(uBytes);
+                const percent = totalBytesNum > 0
+                  ? Math.round((uBytes / totalBytesNum) * 100)
                   : 0;
 
                 return (
                   <div
-                    key={u.name}
+                    key={u?.name || Math.random()}
                     className="flex items-center justify-between rounded-xl bg-vault-950/80 border border-vault-850 p-2.5 text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -178,8 +188,8 @@ export const StorageStatsBar: React.FC<StorageStatsBarProps> = ({
                         <User className="h-3.5 w-3.5" />
                       </div>
                       <div className="min-w-0">
-                        <span className="font-semibold text-slate-200 block truncate">{u.name}</span>
-                        <span className="text-[10px] text-slate-500">{u.totalFiles} files</span>
+                        <span className="font-semibold text-slate-200 block truncate">{u?.name || 'Member'}</span>
+                        <span className="text-[10px] text-slate-500">{Number(u?.totalFiles) || 0} files</span>
                       </div>
                     </div>
                     <div className="text-right shrink-0">

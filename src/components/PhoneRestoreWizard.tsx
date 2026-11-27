@@ -50,6 +50,10 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
   const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'image' | 'video'>('all');
   const [useManualSelection, setUseManualSelection] = useState<boolean>(false);
 
+  const safeAlbums = Array.isArray(albums) ? albums : [];
+  const safeProfiles = Array.isArray(profiles) ? profiles : [];
+  const safeMedia = Array.isArray(media) ? media : [];
+
   // Database-wide matched count and size for Smart Filter Rules
   const [serverStats, setServerStats] = useState<{ total_count: number; total_bytes: number } | null>(null);
   const [loadingServerStats, setLoadingServerStats] = useState(false);
@@ -67,11 +71,18 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
         if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
         if (selectedAlbumId !== 'all') params.set('album_id', selectedAlbumId);
         if (mediaTypeFilter !== 'all') params.set('media_type', mediaTypeFilter);
-        if (startDate) params.set('startDate', new Date(startDate).toISOString());
+        if (startDate) {
+          const sDate = new Date(startDate);
+          if (!isNaN(sDate.getTime())) {
+            params.set('startDate', sDate.toISOString());
+          }
+        }
         if (endDate) {
-          const end = new Date(endDate);
-          end.setHours(23, 59, 59, 999);
-          params.set('endDate', end.toISOString());
+          const eDate = new Date(endDate);
+          if (!isNaN(eDate.getTime())) {
+            eDate.setHours(23, 59, 59, 999);
+            params.set('endDate', eDate.toISOString());
+          }
         }
         params.set('summary_only', 'true');
 
@@ -79,8 +90,8 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
         if (res.ok && !cancelled) {
           const data = await res.json() as any;
           setServerStats({
-            total_count: data.total_count || 0,
-            total_bytes: data.total_bytes || 0
+            total_count: Number(data?.total_count) || 0,
+            total_bytes: Number(data?.total_bytes) || 0
           });
         }
       } catch (e) {
@@ -96,11 +107,11 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
 
   // Local matching for manual selection mode
   const localManualMatchedItems = useMemo(() => {
-    if (useManualSelection && selectedManualIds.size > 0) {
-      return media.filter(m => selectedManualIds.has(m.id));
+    if (useManualSelection && selectedManualIds && selectedManualIds.size > 0) {
+      return safeMedia.filter(m => m && selectedManualIds.has(m.id));
     }
     return [];
-  }, [media, useManualSelection, selectedManualIds]);
+  }, [safeMedia, useManualSelection, selectedManualIds]);
 
   const handleStartRestoreDownload = async () => {
     if (useManualSelection) {
@@ -115,18 +126,25 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
       if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
       if (selectedAlbumId !== 'all') params.set('album_id', selectedAlbumId);
       if (mediaTypeFilter !== 'all') params.set('media_type', mediaTypeFilter);
-      if (startDate) params.set('startDate', new Date(startDate).toISOString());
+      if (startDate) {
+        const sDate = new Date(startDate);
+        if (!isNaN(sDate.getTime())) {
+          params.set('startDate', sDate.toISOString());
+        }
+      }
       if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        params.set('endDate', end.toISOString());
+        const eDate = new Date(endDate);
+        if (!isNaN(eDate.getTime())) {
+          eDate.setHours(23, 59, 59, 999);
+          params.set('endDate', eDate.toISOString());
+        }
       }
       params.set('limit', '5000');
 
       const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
       if (res.ok) {
         const data = await res.json() as any;
-        const allMatchingItems: MediaItem[] = data.items || [];
+        const allMatchingItems: MediaItem[] = Array.isArray(data?.items) ? data.items : [];
         onStartRestore(allMatchingItems);
       }
     } catch (e) {
@@ -137,21 +155,21 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
   };
 
   const displayCount = useManualSelection
-    ? selectedManualIds.size
-    : (serverStats?.total_count ?? 0);
+    ? (selectedManualIds?.size || 0)
+    : (Number(serverStats?.total_count) || 0);
 
   const displayBytes = useManualSelection
-    ? localManualMatchedItems.reduce((sum, item) => sum + item.file_size, 0)
-    : (serverStats?.total_bytes ?? 0);
+    ? localManualMatchedItems.reduce((sum, item) => sum + (Number(item?.file_size) || 0), 0)
+    : (Number(serverStats?.total_bytes) || 0);
 
   const availableUploaders = useMemo(() => {
     const set = new Set<string>();
-    profiles.forEach(p => set.add(p.name));
-    media.forEach(m => {
-      if (m.uploaded_by) set.add(m.uploaded_by);
+    safeProfiles.forEach(p => { if (p?.name) set.add(p.name); });
+    safeMedia.forEach(m => {
+      if (m?.uploaded_by) set.add(m.uploaded_by);
     });
     return Array.from(set);
-  }, [profiles, media]);
+  }, [safeProfiles, safeMedia]);
 
   return (
     <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-5">
@@ -231,7 +249,7 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
               >
                 <option value="all">All Photos & Albums</option>
                 <option value="none">Camera Roll (Unsorted only)</option>
-                {albums.map(a => (
+                {safeAlbums.map(a => (
                   <option key={a.id} value={a.id}>{a.name}</option>
                 ))}
               </select>

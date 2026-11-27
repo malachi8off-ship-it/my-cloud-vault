@@ -20,6 +20,7 @@ import { PublicShareView } from './components/PublicShareView';
 import { ProfilePickerModal } from './components/ProfilePickerModal';
 import { PhoneRestoreWizard } from './components/PhoneRestoreWizard';
 import { TransfersTab } from './components/TransfersTab';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 import { LogOut, Sliders, Shield } from 'lucide-react';
 
@@ -299,173 +300,175 @@ function VaultApp() {
 
       {/* Main Tab Views */}
       <main>
-        {currentTab === 'photos' && (
-          <TimelineGrid
-            media={media}
-            loading={loadingMedia}
-            onSelectMedia={(item) => {
-              if (selectionMode) {
-                handleToggleSelectMedia(item.id);
-              } else {
-                setActiveLightboxMedia(item);
-              }
-            }}
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            mediaTypeFilter={mediaTypeFilter}
-            onMediaTypeChange={setMediaTypeFilter}
-            uploaderFilter={uploaderFilter}
-            onUploaderChange={setUploaderFilter}
-            folderFilter={folderFilter}
-            onFolderChange={setFolderFilter}
-            albums={albums}
-            profiles={profiles}
-            startDate={startDate}
-            endDate={endDate}
-            onDateChange={(start, end) => {
-              setStartDate(start);
-              setEndDate(end);
-            }}
-            selectedMediaIds={selectedManualIds}
-            onToggleSelectMedia={handleToggleSelectMedia}
-            onSelectAllMedia={() => {
-              setSelectedManualIds(new Set(media.map(m => m.id)));
-            }}
-            onClearSelection={() => {
-              setSelectedManualIds(new Set());
-              setSelectionMode(false);
-            }}
-            onRestoreSelected={() => {
-              const selectedItems = media.filter(m => selectedManualIds.has(m.id));
-              if (selectedItems.length > 0) {
-                queueBatchDownloads(selectedItems, 2);
-                setSelectionMode(false);
-                setSelectedManualIds(new Set());
-                setCurrentTab('transfers');
-              }
-            }}
-            selectionMode={selectionMode}
-            hasMore={hasMoreMedia}
-            onLoadMore={loadMoreMedia}
-            loadingMore={loadingMoreMedia}
-          />
-        )}
-
-        {currentTab === 'albums' && (
-          selectedAlbum ? (
-            <AlbumDetail
-              album={selectedAlbum}
-              onBack={() => {
-                setSelectedAlbum(null);
-                loadAlbums();
-              }}
-              onSelectMedia={(item) => setActiveLightboxMedia(item)}
-              onDeleteAlbum={handleDeleteAlbum}
-              onUploadToAlbum={(id) => handleOpenUpload(id)}
-            />
-          ) : (
-            <AlbumGrid
-              albums={albums}
-              loading={loadingAlbums}
-              onSelectAlbum={(album) => setSelectedAlbum(album)}
-              onCreateAlbum={handleCreateAlbum}
-              onOrganizeFolders={handleOrganizeAlbums}
-            />
-          )
-        )}
-
-        {currentTab === 'transfers' && (
-          <TransfersTab />
-        )}
-
-        {currentTab === 'settings' && (
-          <div className="max-w-4xl mx-auto px-4 py-8 pb-28 space-y-8">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-white">Settings & Synchronization</h1>
-              <p className="text-sm text-slate-400">Configure background camera roll sync, selective phone restore, and storage</p>
-            </div>
-
-            {/* Storage Statistics Widget */}
-            <StorageStatsBar variant="detailed" />
-
-            {/* Selective Phone-Switch Restore Wizard */}
-            <PhoneRestoreWizard
+        <ErrorBoundary fallbackTitle="View Rendering Error">
+          {currentTab === 'photos' && (
+            <TimelineGrid
               media={media}
+              loading={loadingMedia}
+              onSelectMedia={(item) => {
+                if (selectionMode) {
+                  handleToggleSelectMedia(item.id);
+                } else {
+                  setActiveLightboxMedia(item);
+                }
+              }}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              mediaTypeFilter={mediaTypeFilter}
+              onMediaTypeChange={setMediaTypeFilter}
+              uploaderFilter={uploaderFilter}
+              onUploaderChange={setUploaderFilter}
+              folderFilter={folderFilter}
+              onFolderChange={setFolderFilter}
               albums={albums}
               profiles={profiles}
-              selectedManualIds={selectedManualIds}
-              onEnterManualSelect={() => {
-                setSelectionMode(true);
-                setCurrentTab('photos');
+              startDate={startDate}
+              endDate={endDate}
+              onDateChange={(start, end) => {
+                setStartDate(start);
+                setEndDate(end);
               }}
-              onStartRestore={(itemsToRestore) => {
-                queueBatchDownloads(itemsToRestore, 2);
+              selectedMediaIds={selectedManualIds}
+              onToggleSelectMedia={handleToggleSelectMedia}
+              onSelectAllMedia={() => {
+                setSelectedManualIds(new Set(media.map(m => m.id)));
               }}
+              onClearSelection={() => {
+                setSelectedManualIds(new Set());
+                setSelectionMode(false);
+              }}
+              onRestoreSelected={() => {
+                const selectedItems = media.filter(m => selectedManualIds.has(m.id));
+                if (selectedItems.length > 0) {
+                  queueBatchDownloads(selectedItems, 2);
+                  setSelectionMode(false);
+                  setSelectedManualIds(new Set());
+                  setCurrentTab('transfers');
+                }
+              }}
+              selectionMode={selectionMode}
+              hasMore={hasMoreMedia}
+              onLoadMore={loadMoreMedia}
+              loadingMore={loadingMoreMedia}
             />
+          )}
 
-            {/* Android Auto-Sync Panel */}
-            <AutoSyncSettings
-              albums={albums}
-              onRefreshAlbums={loadAlbums}
-            />
+          {currentTab === 'albums' && (
+            selectedAlbum ? (
+              <AlbumDetail
+                album={selectedAlbum}
+                onBack={() => {
+                  setSelectedAlbum(null);
+                  loadAlbums();
+                }}
+                onSelectMedia={(item) => setActiveLightboxMedia(item)}
+                onDeleteAlbum={handleDeleteAlbum}
+                onUploadToAlbum={(id) => handleOpenUpload(id)}
+              />
+            ) : (
+              <AlbumGrid
+                albums={albums}
+                loading={loadingAlbums}
+                onSelectAlbum={(album) => setSelectedAlbum(album)}
+                onCreateAlbum={handleCreateAlbum}
+                onOrganizeFolders={handleOrganizeAlbums}
+              />
+            )
+          )}
 
-            {/* Disaster Recovery Backups */}
-            <BackupSettings />
+          {currentTab === 'transfers' && (
+            <TransfersTab />
+          )}
 
-            {/* Engine Concurrency Settings */}
-            <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600/20 text-blue-400">
-                  <Sliders className="h-5 w-5" />
+          {currentTab === 'settings' && (
+            <div className="max-w-4xl mx-auto px-4 py-8 pb-28 space-y-8">
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-white">Settings & Synchronization</h1>
+                <p className="text-sm text-slate-400">Configure background camera roll sync, selective phone restore, and storage</p>
+              </div>
+
+              {/* Storage Statistics Widget */}
+              <StorageStatsBar variant="detailed" />
+
+              {/* Selective Phone-Switch Restore Wizard */}
+              <PhoneRestoreWizard
+                media={media}
+                albums={albums}
+                profiles={profiles}
+                selectedManualIds={selectedManualIds}
+                onEnterManualSelect={() => {
+                  setSelectionMode(true);
+                  setCurrentTab('photos');
+                }}
+                onStartRestore={(itemsToRestore) => {
+                  queueBatchDownloads(itemsToRestore, 2);
+                }}
+              />
+
+              {/* Android Auto-Sync Panel */}
+              <AutoSyncSettings
+                albums={albums}
+                onRefreshAlbums={loadAlbums}
+              />
+
+              {/* Disaster Recovery Backups */}
+              <BackupSettings />
+
+              {/* Engine Concurrency Settings */}
+              <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600/20 text-blue-400">
+                    <Sliders className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-white text-sm">Upload & Download Concurrency Pool</h3>
+                    <p className="text-xs text-slate-400">Adjust parallel workers (staggered ~1.5s with 429 backoff)</p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-semibold text-white text-sm">Upload & Download Concurrency Pool</h3>
-                  <p className="text-xs text-slate-400">Adjust parallel workers (staggered ~1.5s with 429 backoff)</p>
+
+                <div className="flex items-center justify-between p-3 rounded-xl bg-vault-950 border border-vault-850">
+                  <span className="text-xs text-slate-300">Concurrent Workers:</span>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4].map(num => (
+                      <button
+                        key={num}
+                        onClick={() => setConcurrency(num)}
+                        className={`h-8 w-8 rounded-lg text-xs font-semibold transition-all ${
+                          concurrency === num
+                            ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                            : 'bg-vault-850 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-xl bg-vault-950 border border-vault-850">
-                <span className="text-xs text-slate-300">Concurrent Workers:</span>
-                <div className="flex items-center gap-1.5">
-                  {[1, 2, 3, 4].map(num => (
-                    <button
-                      key={num}
-                      onClick={() => setConcurrency(num)}
-                      className={`h-8 w-8 rounded-lg text-xs font-semibold transition-all ${
-                        concurrency === num
-                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
-                          : 'bg-vault-850 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {num}
-                    </button>
-                  ))}
+              {/* Account & Security */}
+              <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10 text-red-400">
+                    <Shield className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-white text-sm">Session Security</h3>
+                    <p className="text-xs text-slate-400">Lock your vault session on this device</p>
+                  </div>
                 </div>
+
+                <button
+                  onClick={logout}
+                  className="flex items-center gap-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 px-4 py-2 text-xs font-semibold text-red-400 transition-colors"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Lock Vault</span>
+                </button>
               </div>
             </div>
-
-            {/* Account & Security */}
-            <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10 text-red-400">
-                  <Shield className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-white text-sm">Session Security</h3>
-                  <p className="text-xs text-slate-400">Lock your vault session on this device</p>
-                </div>
-              </div>
-
-              <button
-                onClick={logout}
-                className="flex items-center gap-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 px-4 py-2 text-xs font-semibold text-red-400 transition-colors"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>Lock Vault</span>
-              </button>
-            </div>
-          </div>
-        )}
+          )}
+        </ErrorBoundary>
       </main>
 
       {/* Fullscreen Lightbox */}
