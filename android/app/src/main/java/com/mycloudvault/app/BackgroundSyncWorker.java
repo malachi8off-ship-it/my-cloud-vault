@@ -82,12 +82,14 @@ public class BackgroundSyncWorker extends Worker {
         // Start Foreground Notification while actively syncing
         Intent serviceIntent = new Intent(context, SyncForegroundService.class);
         serviceIntent.putExtra("file_name", "Camera Roll");
+        serviceIntent.putExtra("title", "CloudVault Auto-Sync Active");
         try {
             ContextCompat.startForegroundService(context, serviceIntent);
         } catch (Exception ignored) {}
 
         try {
             scanAndSyncMediaStore(context, apiBaseUrl, authToken, watchedFolders, targetAlbumName, uploadedBy);
+            SyncForegroundService.showComplete(context, "CloudVault Sync Complete", "All camera roll photos and videos backed up.");
         } catch (Exception e) {
             e.printStackTrace();
         } finally {
@@ -143,6 +145,7 @@ public class BackgroundSyncWorker extends Worker {
                         ? cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
                         : cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA);
 
+                int totalCount = cursor.getCount();
                 int processedCount = 0;
                 while (cursor.moveToNext() && processedCount < 20) {
                     long id = cursor.getLong(idCol);
@@ -179,8 +182,21 @@ public class BackgroundSyncWorker extends Worker {
 
                     if (!isWatched && !watchedFolders.isEmpty()) continue;
 
+                    // Update ongoing notification progress
+                    int displayIndex = processedCount + 1;
+                    SyncForegroundService.updateProgress(
+                            context,
+                            "CloudVault Auto-Sync Active",
+                            "Uploading " + displayIndex + "/" + Math.min(20, totalCount) + ": " + fileName,
+                            100,
+                            0
+                    );
+
+                    // Update SharedPreferences live state for Transfers tab polling
+                    updateSyncLiveState(context, fileName, displayIndex, Math.min(20, totalCount), 0, fileSize);
+
                     Uri contentUri = Uri.withAppendedPath(uri, String.valueOf(id));
-                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, takenAt, folderName, apiBaseUrl, authToken, uploadedBy);
+                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, takenAt, folderName, apiBaseUrl, authToken, uploadedBy, displayIndex, Math.min(20, totalCount));
                     if (synced) {
                         processedCount++;
                     }
@@ -201,7 +217,9 @@ public class BackgroundSyncWorker extends Worker {
             String folderName,
             String apiBaseUrl,
             String authToken,
-            String uploadedBy
+            String uploadedBy,
+            int currentItemIndex,
+            int totalItemsInBatch
     ) {
         try {
             // Step 1: Check duplicate
@@ -274,6 +292,16 @@ public class BackgroundSyncWorker extends Worker {
                         item.put("telegram_message_id", chunkJson.getInt("telegram_message_id"));
                         item.put("chunk_size", chunkJson.getInt("chunk_size"));
                         completedChunks.put(item);
+
+                        int percent = (int) Math.min(100, Math.round(((double) (chunkIndex + 1) / totalChunks) * 100));
+                        SyncForegroundService.updateProgress(
+                                context,
+                                "CloudVault Auto-Sync (" + currentItemIndex + "/" + totalItemsInBatch + ")",
+                                fileName + " - " + percent + "%",
+                                100,
+                                percent
+                        );
+                        updateSyncLiveState(context, fileName, currentItemIndex, totalItemsInBatch, (long) (chunkIndex + 1) * CHUNK_SIZE, fileSize);
                     }
                 }
             }
@@ -305,6 +333,7 @@ public class BackgroundSyncWorker extends Worker {
             try (Response completeResp = client.newCall(completeReq).execute()) {
                 if (completeResp.isSuccessful()) {
                     appendSyncLog(context, fileName, "synced", null);
+                    clearSyncLiveState(context);
                     return true;
                 } else {
                     throw new Exception("Complete failed: " + completeResp.code());
@@ -312,6 +341,7 @@ public class BackgroundSyncWorker extends Worker {
             }
         } catch (Exception e) {
             appendSyncLog(context, fileName, "failed", e.getMessage());
+            clearSyncLiveState(context);
             return false;
         }
     }
@@ -387,6 +417,28 @@ public class BackgroundSyncWorker extends Worker {
             }
         }
         return null;
+    }
+
+    private void updateSyncLiveState(Context context, String fileName, int current, int total, long progressBytes, long totalBytes) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
+            JSONObject live = new JSONObject();
+            live.put("active", true);
+            live.put("fileName", fileName);
+            live.put("current", current);
+            live.put("total", total);
+            live.put("progressBytes", Math.min(progressBytes, totalBytes));
+            live.put("totalBytes", totalBytes);
+            live.put("updatedAt", System.currentTimeMillis());
+            prefs.edit().putString("liveSyncProgress", live.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void clearSyncLiveState(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
+            prefs.edit().remove("liveSyncProgress").apply();
+        } catch (Exception ignored) {}
     }
 
     private void appendSyncLog(Context context, String fileName, String status, String error) {

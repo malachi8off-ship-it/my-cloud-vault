@@ -19,6 +19,7 @@ import { AuthModal } from './components/AuthModal';
 import { PublicShareView } from './components/PublicShareView';
 import { ProfilePickerModal } from './components/ProfilePickerModal';
 import { PhoneRestoreWizard } from './components/PhoneRestoreWizard';
+import { TransfersTab } from './components/TransfersTab';
 
 import { LogOut, Sliders, Shield } from 'lucide-react';
 
@@ -50,6 +51,7 @@ function VaultApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'image' | 'video'>('all');
   const [uploaderFilter, setUploaderFilter] = useState<string>('all');
+  const [folderFilter, setFolderFilter] = useState<string>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -91,6 +93,7 @@ function VaultApp() {
       if (searchQuery) params.set('q', searchQuery);
       if (mediaTypeFilter !== 'all') params.set('type', mediaTypeFilter);
       if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
+      if (folderFilter !== 'all') params.set('album_id', folderFilter);
       if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
       if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
       params.set('limit', '60');
@@ -110,7 +113,7 @@ function VaultApp() {
     } finally {
       setLoadingMedia(false);
     }
-  }, [isAuthenticated, searchQuery, mediaTypeFilter, uploaderFilter, startDate, endDate]);
+  }, [isAuthenticated, searchQuery, mediaTypeFilter, uploaderFilter, folderFilter, startDate, endDate]);
 
   // Load More Media (for infinite scroll)
   const loadMoreMedia = useCallback(async () => {
@@ -121,6 +124,7 @@ function VaultApp() {
       if (searchQuery) params.set('q', searchQuery);
       if (mediaTypeFilter !== 'all') params.set('type', mediaTypeFilter);
       if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
+      if (folderFilter !== 'all') params.set('album_id', folderFilter);
       if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
       if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
       params.set('limit', '60');
@@ -142,7 +146,7 @@ function VaultApp() {
     } finally {
       setLoadingMoreMedia(false);
     }
-  }, [isAuthenticated, loadingMoreMedia, hasMoreMedia, media.length, searchQuery, mediaTypeFilter, uploaderFilter, startDate, endDate]);
+  }, [isAuthenticated, loadingMoreMedia, hasMoreMedia, media.length, searchQuery, mediaTypeFilter, uploaderFilter, folderFilter, startDate, endDate]);
 
   // Load Albums
   const loadAlbums = useCallback(async () => {
@@ -312,6 +316,9 @@ function VaultApp() {
             onMediaTypeChange={setMediaTypeFilter}
             uploaderFilter={uploaderFilter}
             onUploaderChange={setUploaderFilter}
+            folderFilter={folderFilter}
+            onFolderChange={setFolderFilter}
+            albums={albums}
             profiles={profiles}
             startDate={startDate}
             endDate={endDate}
@@ -351,6 +358,10 @@ function VaultApp() {
           )
         )}
 
+        {currentTab === 'transfers' && (
+          <TransfersTab />
+        )}
+
         {currentTab === 'settings' && (
           <div className="max-w-4xl mx-auto px-4 py-8 pb-28 space-y-8">
             <div>
@@ -377,7 +388,10 @@ function VaultApp() {
             />
 
             {/* Android Auto-Sync Panel */}
-            <AutoSyncSettings albums={albums} />
+            <AutoSyncSettings
+              albums={albums}
+              onRefreshAlbums={loadAlbums}
+            />
 
             {/* Disaster Recovery Backups */}
             <BackupSettings />

@@ -21,6 +21,27 @@ export interface NativeSyncPluginInterface {
   triggerImmediateSync(): Promise<{ success: boolean }>;
   getSyncLogs(): Promise<{ logs: SyncLogEntry[] }>;
   getAvailableFolders(): Promise<{ folders: string[] }>;
+  getLiveSyncProgress(): Promise<{
+    active: boolean;
+    fileName?: string;
+    current?: number;
+    total?: number;
+    progressBytes?: number;
+    totalBytes?: number;
+    updatedAt?: number;
+  }>;
+  backfillLocalMetadata(): Promise<{
+    success: boolean;
+    repairedCount: number;
+    totalChecked: number;
+    message?: string;
+  }>;
+  addListener(eventName: 'backfillProgress', listenerFunc: (data: {
+    current: number;
+    total: number;
+    repaired: number;
+    fileName: string;
+  }) => void): Promise<{ remove: () => void }>;
 }
 
 const NativeSyncPlugin = registerPlugin<NativeSyncPluginInterface>('NativeSync');
@@ -139,5 +160,33 @@ export class NativeSyncService {
     });
 
     return { success: true, message: 'Sync check completed. Camera roll is up to date.' };
+  }
+
+  static async getLiveProgress() {
+    if (this.isAndroid()) {
+      try {
+        return await NativeSyncPlugin.getLiveSyncProgress();
+      } catch {}
+    }
+    return { active: false };
+  }
+
+  static async runLocalRepair(onProgress?: (data: { current: number; total: number; repaired: number; fileName: string }) => void) {
+    if (!this.isAndroid()) {
+      throw new Error('Local repair is available on Android native app.');
+    }
+    let listenerHandle: { remove: () => void } | null = null;
+    if (onProgress) {
+      try {
+        listenerHandle = await NativeSyncPlugin.addListener('backfillProgress', onProgress);
+      } catch {}
+    }
+    try {
+      return await NativeSyncPlugin.backfillLocalMetadata();
+    } finally {
+      if (listenerHandle) {
+        listenerHandle.remove();
+      }
+    }
   }
 }

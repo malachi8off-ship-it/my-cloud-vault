@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon, User, CheckSquare, Square, Loader2 } from 'lucide-react';
-import { MediaItem, UserProfile } from '../types';
+import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon, User, CheckSquare, Square, Loader2, Folder } from 'lucide-react';
+import { MediaItem, UserProfile, Album } from '../types';
 import { MediaCard } from './MediaCard';
 import { StorageStatsBar } from './StorageStatsBar';
 
@@ -14,6 +14,9 @@ interface TimelineGridProps {
   onMediaTypeChange: (type: 'all' | 'image' | 'video') => void;
   uploaderFilter: string;
   onUploaderChange: (uploader: string) => void;
+  folderFilter?: string;
+  onFolderChange?: (folder: string) => void;
+  albums?: Album[];
   profiles: UserProfile[];
   startDate: string;
   endDate: string;
@@ -38,6 +41,9 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
   onMediaTypeChange,
   uploaderFilter,
   onUploaderChange,
+  folderFilter = 'all',
+  onFolderChange,
+  albums = [],
   profiles,
   startDate,
   endDate,
@@ -154,6 +160,22 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
               ))}
             </select>
           </div>
+
+          {/* Folder / Album Filter Dropdown */}
+          {onFolderChange && (
+            <div className="relative flex items-center">
+              <select
+                value={folderFilter}
+                onChange={(e) => onFolderChange(e.target.value)}
+                className="h-9 rounded-xl bg-vault-900 border border-vault-800 px-3 text-xs font-medium text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+              >
+                <option value="all">All Folders</option>
+                {albums.map(a => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Media Type Filter Chips */}
           <div className="hidden sm:flex items-center gap-1 rounded-xl bg-vault-900 border border-vault-800 p-1">

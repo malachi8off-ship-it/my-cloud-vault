@@ -3,7 +3,7 @@ import { Images, FolderHeart, UploadCloud, Settings, ArrowUpCircle, User } from 
 import { useTransfer } from '../hooks/useTransfer';
 import { UserProfile } from '../types';
 
-export type TabType = 'photos' | 'albums' | 'settings';
+export type TabType = 'photos' | 'albums' | 'transfers' | 'settings';
 
 interface NavigationProps {
   currentTab: TabType;
@@ -49,7 +49,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 
             {totalActiveCount > 0 && (
               <button
-                onClick={() => setIsDrawerOpen(true)}
+                onClick={() => onSelectTab('transfers')}
                 className="flex items-center gap-1.5 rounded-full bg-blue-600/20 border border-blue-500/30 px-2 py-1 text-xs font-medium text-blue-400 animate-pulse"
               >
                 <ArrowUpCircle className="h-3.5 w-3.5" />
@@ -104,6 +104,22 @@ export const Navigation: React.FC<NavigationProps> = ({
             >
               <FolderHeart className="h-4 w-4" />
               <span>Albums</span>
+            </button>
+            <button
+              onClick={() => onSelectTab('transfers')}
+              className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors relative ${
+                currentTab === 'transfers'
+                  ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-vault-900'
+              }`}
+            >
+              <ArrowUpCircle className="h-4 w-4" />
+              <span>Transfers</span>
+              {totalActiveCount > 0 && (
+                <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white shadow-sm">
+                  {totalActiveCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => onSelectTab('settings')}
@@ -172,12 +188,29 @@ export const Navigation: React.FC<NavigationProps> = ({
 
         <button
           onClick={() => onSelectTab('albums')}
-          className={`flex flex-col items-center gap-1 py-1 px-4 text-xs font-medium transition-colors ${
+          className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium transition-colors ${
             currentTab === 'albums' ? 'text-blue-500' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           <FolderHeart className="h-5 w-5" />
           <span>Albums</span>
+        </button>
+
+        <button
+          onClick={() => onSelectTab('transfers')}
+          className={`relative flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium transition-colors ${
+            currentTab === 'transfers' ? 'text-blue-500' : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <div className="relative">
+            <ArrowUpCircle className="h-5 w-5" />
+            {totalActiveCount > 0 && (
+              <span className="absolute -top-1 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white ring-2 ring-vault-950">
+                {totalActiveCount}
+              </span>
+            )}
+          </div>
+          <span>Transfers</span>
         </button>
 
         <button

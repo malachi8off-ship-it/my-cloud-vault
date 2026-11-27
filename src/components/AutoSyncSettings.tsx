@@ -11,13 +11,17 @@ import {
   RotateCw,
   Folder,
   Layers,
-  Info
+  Info,
+  Wrench,
+  FolderTree
 } from 'lucide-react';
 import { NativeSyncService, DEFAULT_SYNC_CONFIG } from '../services/nativeSync';
 import { AutoSyncConfig, SyncLogEntry, Album } from '../types';
+import { ApiClient } from '../services/api';
 
 interface AutoSyncSettingsProps {
   albums: Album[];
+  onRefreshAlbums?: () => void;
 }
 
 const COMMON_ANDROID_FOLDERS = [
@@ -29,12 +33,21 @@ const COMMON_ANDROID_FOLDERS = [
   'Download'
 ];
 
-export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums }) => {
+export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRefreshAlbums }) => {
   const [isAndroid, setIsAndroid] = useState(false);
   const [config, setConfig] = useState<AutoSyncConfig>(DEFAULT_SYNC_CONFIG);
   const [logs, setLogs] = useState<SyncLogEntry[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  // Repair / Backfill State
+  const [repairing, setRepairing] = useState(false);
+  const [repairProgress, setRepairProgress] = useState<{ current: number; total: number; message: string } | null>(null);
+  const [repairResult, setRepairResult] = useState<string | null>(null);
+
+  // Auto-Organize Albums State
+  const [organizing, setOrganizing] = useState(false);
+  const [organizeResult, setOrganizeResult] = useState<string | null>(null);
 
   useEffect(() => {
     const isNativeAndroid = NativeSyncService.isAndroid();
@@ -87,6 +100,50 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums }) =>
       setConfig(updatedConfig);
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleRunRepair = async () => {
+    setRepairing(true);
+    setRepairResult(null);
+    setRepairProgress({ current: 0, total: 0, message: 'Scanning local device media...' });
+
+    try {
+      const res = await NativeSyncService.runLocalRepair((progress) => {
+        setRepairProgress({
+          current: progress.current,
+          total: progress.total,
+          message: progress.message || `Repairing: ${progress.current}/${progress.total}`
+        });
+      });
+      setRepairResult(res.message || `Repair finished: ${res.repairedCount || 0} items updated.`);
+      if (onRefreshAlbums) onRefreshAlbums();
+    } catch (err: any) {
+      setRepairResult(`Repair failed: ${err.message || 'Unknown error'}`);
+    } finally {
+      setRepairing(false);
+    }
+  };
+
+  const handleAutoOrganize = async () => {
+    setOrganizing(true);
+    setOrganizeResult(null);
+
+    try {
+      const res = await ApiClient.fetchWithAuth('/api/albums/organize-existing', {
+        method: 'POST'
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error((errJson as any)?.error || 'Auto-organize failed');
+      }
+      const data = await res.json() as any;
+      setOrganizeResult(data.message || `Organized ${data.organizedCount || 0} media items into albums.`);
+      if (onRefreshAlbums) onRefreshAlbums();
+    } catch (err: any) {
+      setOrganizeResult(`Organize failed: ${err.message || 'Unknown error'}`);
+    } finally {
+      setOrganizing(false);
     }
   };
 
@@ -313,6 +370,94 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums }) =>
             ))}
           </div>
         )}
+      </div>
+
+      {/* Cloud & Device Maintenance Tools */}
+      <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-600/20 text-amber-400">
+            <Wrench className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="font-semibold text-white text-sm">Vault Repair & Folder Organization</h3>
+            <p className="text-xs text-slate-400">
+              Backfill missing thumbnails, synchronize device folder names, and auto-group albums
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+          {/* Tool 1: Local Device Thumbnail & Folder Repair (Android) */}
+          <div className="rounded-xl bg-vault-950 border border-vault-850 p-4 flex flex-col justify-between space-y-3">
+            <div>
+              <div className="flex items-center gap-2 text-white font-medium text-xs">
+                <Smartphone className="h-4 w-4 text-blue-400" />
+                <span>Repair Missing Thumbnails & Sync Device Folders</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                Matches cloud files lacking thumbnails or folder tags against your local Android MediaStore. Generates instant 200px previews and tags photos with their original phone folders (Camera, Screenshots, WhatsApp).
+              </p>
+            </div>
+
+            {repairProgress && (
+              <div className="space-y-1.5 pt-1">
+                <div className="flex justify-between text-[11px] text-slate-300">
+                  <span className="truncate max-w-[200px]">{repairProgress.message}</span>
+                  <span>{repairProgress.total > 0 ? `${Math.round((repairProgress.current / repairProgress.total) * 100)}%` : ''}</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-vault-800 overflow-hidden">
+                  <div
+                    className="h-full bg-blue-500 transition-all duration-300"
+                    style={{ width: `${repairProgress.total > 0 ? (repairProgress.current / repairProgress.total) * 100 : 0}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {repairResult && (
+              <p className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-2">
+                {repairResult}
+              </p>
+            )}
+
+            <button
+              onClick={handleRunRepair}
+              disabled={repairing || !isAndroid}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-vault-800 hover:bg-vault-750 disabled:opacity-50 text-xs font-semibold text-white py-2 transition-colors shadow-sm"
+            >
+              <RotateCw className={`h-3.5 w-3.5 ${repairing ? 'animate-spin' : ''}`} />
+              <span>{repairing ? 'Repairing Metadata...' : isAndroid ? 'Repair From Device Media' : 'Available on Android APK'}</span>
+            </button>
+          </div>
+
+          {/* Tool 2: Cloud Auto-Organize Albums (Web & Android) */}
+          <div className="rounded-xl bg-vault-950 border border-vault-850 p-4 flex flex-col justify-between space-y-3">
+            <div>
+              <div className="flex items-center gap-2 text-white font-medium text-xs">
+                <FolderTree className="h-4 w-4 text-purple-400" />
+                <span>Auto-Organize Cloud Folders</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                Scans existing media on Cloudflare D1 without albums. Automatically sorts them into smart albums based on filenames: Screenshots, WhatsApp, Camera Roll, and Manual Uploads.
+              </p>
+            </div>
+
+            {organizeResult && (
+              <p className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-2">
+                {organizeResult}
+              </p>
+            )}
+
+            <button
+              onClick={handleAutoOrganize}
+              disabled={organizing}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-vault-800 hover:bg-vault-750 disabled:opacity-50 text-xs font-semibold text-white py-2 transition-colors shadow-sm"
+            >
+              <FolderSync className={`h-3.5 w-3.5 ${organizing ? 'animate-spin' : ''}`} />
+              <span>{organizing ? 'Organizing Folders...' : 'Auto-Organize Cloud Folders'}</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -23,7 +23,25 @@ interface TransferContextType {
 const TransferContext = createContext<TransferContextType | null>(null);
 
 export function TransferProvider({ children }: { children: React.ReactNode }) {
-  const [transfers, setTransfers] = useState<TransferTask[]>([]);
+  const [transfers, setTransfers] = useState<TransferTask[]>(() => {
+    try {
+      const saved = localStorage.getItem('cloudvault_transfers');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          // Reset any running/queued tasks to paused/cancelled since File objects cannot persist across reloads
+          return parsed.map((t: any) => ({
+            ...t,
+            speedBytesPerSec: 0,
+            status: t.status === 'running' || t.status === 'queued' ? 'paused' : t.status
+          }));
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to restore transfers from localStorage', e);
+    }
+    return [];
+  });
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [concurrency, setConcurrencyState] = useState<number>(() => {
     const saved = localStorage.getItem('vault_concurrency');
@@ -32,6 +50,19 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
 
   const uploadPools = useRef<Map<string, UploadWorkerPool>>(new Map());
   const downloadPools = useRef<Map<string, DownloadWorkerPool>>(new Map());
+
+  // Persist transfers to localStorage on changes (excluding non-serializable File refs)
+  useEffect(() => {
+    try {
+      const serializable = transfers.map(t => {
+        const { fileRef, ...rest } = t;
+        return rest;
+      });
+      localStorage.setItem('cloudvault_transfers', JSON.stringify(serializable));
+    } catch (e) {
+      console.warn('Failed to save transfers to localStorage', e);
+    }
+  }, [transfers]);
 
   const setConcurrency = (val: number) => {
     const clamped = Math.max(1, Math.min(val, 4));
