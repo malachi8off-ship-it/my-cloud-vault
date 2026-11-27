@@ -115,8 +115,122 @@ public class NativeSyncPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void pauseSync(PluginCall call) {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("sync_paused", true).apply();
+
+        try {
+            WorkManager.getInstance(context).cancelUniqueWork(IMMEDIATE_WORK_TAG);
+            WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK_TAG);
+        } catch (Exception ignored) {}
+
+        SyncForegroundService.clearNotification(context);
+
+        try {
+            JSONObject live = new JSONObject();
+            live.put("isSyncing", false);
+            live.put("isPaused", true);
+            live.put("lastSyncedAt", prefs.getLong("last_synced_at", 0));
+            live.put("statusText", "Paused — Tap Resume to continue backup");
+            live.put("currentFileName", "");
+            live.put("currentIndex", 0);
+            live.put("totalFiles", 0);
+            live.put("bytesUploaded", 0);
+            live.put("totalBytes", 0);
+            live.put("percent", 0);
+            live.put("updatedAt", System.currentTimeMillis());
+            prefs.edit().putString("liveSyncProgress", live.toString()).apply();
+        } catch (Exception ignored) {}
+
+        JSObject event = new JSObject();
+        event.put("paused", true);
+        notifyListeners("syncStateChanged", event);
+
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("paused", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void resumeSync(PluginCall call) {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("sync_paused", false).apply();
+
+        // Enqueue immediate OneTimeWorkRequest
+        OneTimeWorkRequest oneTimeSync = new OneTimeWorkRequest.Builder(BackgroundSyncWorker.class)
+                .build();
+        WorkManager.getInstance(context).enqueueUniqueWork(
+                IMMEDIATE_WORK_TAG,
+                ExistingWorkPolicy.REPLACE,
+                oneTimeSync
+        );
+
+        // Restore periodic work if enabled
+        if (prefs.getBoolean("syncEnabled", true)) {
+            boolean wifiOnly = prefs.getBoolean("wifiOnly", true);
+            boolean chargingOnly = prefs.getBoolean("chargingOnly", false);
+
+            Constraints.Builder constraints = new Constraints.Builder()
+                    .setRequiredNetworkType(wifiOnly ? NetworkType.UNMETERED : NetworkType.CONNECTED);
+            if (chargingOnly) {
+                constraints.setRequiresCharging(true);
+            }
+
+            PeriodicWorkRequest syncWork = new PeriodicWorkRequest.Builder(
+                    BackgroundSyncWorker.class,
+                    15,
+                    TimeUnit.MINUTES
+            )
+            .setConstraints(constraints.build())
+            .build();
+
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                    PERIODIC_WORK_TAG,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    syncWork
+            );
+        }
+
+        JSObject event = new JSObject();
+        event.put("paused", false);
+        notifyListeners("syncStateChanged", event);
+
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("paused", false);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopSync(PluginCall call) {
+        pauseSync(call);
+    }
+
+    @PluginMethod
+    public void getSyncStatus(PluginCall call) {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        long lastSyncedAt = prefs.getLong("last_synced_at", 0);
+        String lastSyncedAtIso = prefs.getString("last_synced_at_iso", "");
+        boolean syncEnabled = prefs.getBoolean("syncEnabled", false);
+        boolean isPaused = prefs.getBoolean("sync_paused", false);
+
+        JSObject ret = new JSObject();
+        ret.put("lastSyncedAt", lastSyncedAt);
+        ret.put("lastSyncedAtIso", lastSyncedAtIso);
+        ret.put("syncEnabled", syncEnabled);
+        ret.put("isPaused", isPaused);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void triggerImmediateSync(PluginCall call) {
         Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("sync_paused", false).apply();
 
         OneTimeWorkRequest oneTimeSync = new OneTimeWorkRequest.Builder(BackgroundSyncWorker.class)
                 .build();
@@ -159,23 +273,48 @@ public class NativeSyncPlugin extends Plugin {
         Context context = getContext();
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String liveJson = prefs.getString("liveSyncProgress", null);
+        long lastSyncedAt = prefs.getLong("last_synced_at", 0);
+        boolean isPaused = prefs.getBoolean("sync_paused", false);
 
         JSObject ret = new JSObject();
         if (liveJson != null) {
             try {
                 JSONObject obj = new JSONObject(liveJson);
-                ret.put("active", obj.optBoolean("active", false));
-                ret.put("fileName", obj.optString("fileName", ""));
-                ret.put("current", obj.optInt("current", 0));
-                ret.put("total", obj.optInt("total", 0));
-                ret.put("progressBytes", obj.optLong("progressBytes", 0));
+                boolean isSyncing = obj.optBoolean("isSyncing", obj.optBoolean("active", false));
+                ret.put("isSyncing", isSyncing);
+                ret.put("isPaused", obj.optBoolean("isPaused", isPaused));
+                ret.put("lastSyncedAt", obj.optLong("lastSyncedAt", lastSyncedAt));
+                ret.put("statusText", obj.optString("statusText", isSyncing ? "Syncing..." : (isPaused ? "Paused — Tap Resume to continue backup" : "Idle — All local camera-roll files up to date")));
+                ret.put("currentFileName", obj.optString("currentFileName", obj.optString("fileName", "")));
+                ret.put("currentIndex", obj.optInt("currentIndex", obj.optInt("current", 0)));
+                ret.put("totalFiles", obj.optInt("totalFiles", obj.optInt("total", 0)));
+                ret.put("bytesUploaded", obj.optLong("bytesUploaded", obj.optLong("progressBytes", 0)));
                 ret.put("totalBytes", obj.optLong("totalBytes", 0));
+                ret.put("percent", obj.optInt("percent", 0));
                 ret.put("updatedAt", obj.optLong("updatedAt", 0));
             } catch (Exception ignored) {
-                ret.put("active", false);
+                ret.put("isSyncing", false);
+                ret.put("isPaused", isPaused);
+                ret.put("lastSyncedAt", lastSyncedAt);
+                ret.put("statusText", isPaused ? "Paused — Tap Resume to continue backup" : "Idle — All local camera-roll files up to date");
+                ret.put("currentFileName", "");
+                ret.put("currentIndex", 0);
+                ret.put("totalFiles", 0);
+                ret.put("bytesUploaded", 0);
+                ret.put("totalBytes", 0);
+                ret.put("percent", 0);
             }
         } else {
-            ret.put("active", false);
+            ret.put("isSyncing", false);
+            ret.put("isPaused", isPaused);
+            ret.put("lastSyncedAt", lastSyncedAt);
+            ret.put("statusText", isPaused ? "Paused — Tap Resume to continue backup" : "Idle — All local camera-roll files up to date");
+            ret.put("currentFileName", "");
+            ret.put("currentIndex", 0);
+            ret.put("totalFiles", 0);
+            ret.put("bytesUploaded", 0);
+            ret.put("totalBytes", 0);
+            ret.put("percent", 0);
         }
         call.resolve(ret);
     }

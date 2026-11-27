@@ -39,6 +39,8 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
   const [logs, setLogs] = useState<SyncLogEntry[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [lastSyncedTime, setLastSyncedTime] = useState<number>(0);
+  const [isPaused, setIsPaused] = useState<boolean>(false);
 
   // Repair / Backfill State
   const [repairing, setRepairing] = useState(false);
@@ -49,12 +51,41 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
   const [organizing, setOrganizing] = useState(false);
   const [organizeResult, setOrganizeResult] = useState<string | null>(null);
 
+  const refreshSyncStatus = async () => {
+    try {
+      const cfg = await NativeSyncService.getConfig();
+      setConfig(cfg);
+      const status = await NativeSyncService.getStatus();
+      if (status && status.lastSyncedAt) {
+        setLastSyncedTime(status.lastSyncedAt);
+      } else if (cfg.lastSyncAt) {
+        setLastSyncedTime(cfg.lastSyncAt);
+      }
+      setIsPaused(!!status?.isPaused);
+      const lg = await NativeSyncService.getLogs();
+      setLogs(lg);
+    } catch (e) {
+      console.warn('Failed to refresh sync status:', e);
+    }
+  };
+
   useEffect(() => {
     const isNativeAndroid = NativeSyncService.isAndroid();
     setIsAndroid(isNativeAndroid);
+    refreshSyncStatus();
 
-    NativeSyncService.getConfig().then(setConfig);
-    NativeSyncService.getLogs().then(setLogs);
+    const onFocus = () => {
+      refreshSyncStatus();
+    };
+    window.addEventListener('focus', onFocus);
+
+    // Poll status periodically (every 5s)
+    const interval = setInterval(refreshSyncStatus, 5000);
+
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      clearInterval(interval);
+    };
   }, []);
 
   const handleToggleEnable = async () => {
@@ -306,24 +337,64 @@ export const AutoSyncSettings: React.FC<AutoSyncSettingsProps> = ({ albums, onRe
           </select>
         </div>
 
-        {/* Sync Now Action */}
+        {/* Sync Controls & Last Synced Action */}
         <div className="pt-3 border-t border-vault-850 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="text-xs text-slate-400 flex items-center gap-1.5">
             <Clock className="h-3.5 w-3.5" />
             <span>
               Last Synced:{' '}
-              {config.lastSyncAt ? new Date(config.lastSyncAt).toLocaleString() : 'Never'}
+              {lastSyncedTime
+                ? new Date(lastSyncedTime).toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric'
+                  }) + ' at ' + new Date(lastSyncedTime).toLocaleTimeString(undefined, {
+                    hour: 'numeric',
+                    minute: '2-digit'
+                  })
+                : (config.lastSyncAt
+                    ? new Date(config.lastSyncAt).toLocaleString()
+                    : 'Never')}
             </span>
           </div>
 
-          <button
-            onClick={handleSyncNow}
-            disabled={syncing}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-blue-600/20 transition-all disabled:opacity-50"
-          >
-            <RotateCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
-          </button>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            {isAndroid && (
+              isPaused ? (
+                <button
+                  onClick={async () => {
+                    await NativeSyncService.resumeSync();
+                    setIsPaused(false);
+                    refreshSyncStatus();
+                  }}
+                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-semibold text-white transition-all shadow-sm"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Resume Sync</span>
+                </button>
+              ) : (
+                <button
+                  onClick={async () => {
+                    await NativeSyncService.pauseSync();
+                    setIsPaused(true);
+                    refreshSyncStatus();
+                  }}
+                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-vault-800 hover:bg-vault-750 border border-vault-700 px-3 py-2 text-xs font-semibold text-amber-400 transition-all shadow-sm"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                  <span>Pause</span>
+                </button>
+              )
+            )}
+
+            <button
+              onClick={handleSyncNow}
+              disabled={syncing}
+              className="flex-1 sm:flex-none flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-blue-600/20 transition-all disabled:opacity-50"
+            >
+              <RotateCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+            </button>
+          </div>
         </div>
 
         {syncMessage && (

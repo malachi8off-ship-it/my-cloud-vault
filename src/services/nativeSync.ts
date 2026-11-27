@@ -5,6 +5,20 @@ import { AutoSyncConfig, SyncLogEntry } from '../types';
 import { ProfileService } from './profile';
 import { API_BASE_URL } from './api';
 
+export interface LiveSyncProgress {
+  isSyncing: boolean;
+  isPaused: boolean;
+  lastSyncedAt: number;
+  statusText: string;
+  currentFileName: string;
+  currentIndex: number;
+  totalFiles: number;
+  bytesUploaded: number;
+  totalBytes: number;
+  percent: number;
+  updatedAt?: number;
+}
+
 export interface NativeSyncPluginInterface {
   scheduleSync(options: {
     intervalMinutes: number;
@@ -18,18 +32,19 @@ export interface NativeSyncPluginInterface {
   }): Promise<{ success: boolean }>;
   
   cancelSync(): Promise<{ success: boolean }>;
+  pauseSync(): Promise<{ success: boolean; paused: boolean }>;
+  resumeSync(): Promise<{ success: boolean; paused: boolean }>;
+  stopSync(): Promise<{ success: boolean; paused: boolean }>;
+  getSyncStatus(): Promise<{
+    lastSyncedAt: number;
+    lastSyncedAtIso: string;
+    syncEnabled: boolean;
+    isPaused: boolean;
+  }>;
   triggerImmediateSync(): Promise<{ success: boolean }>;
   getSyncLogs(): Promise<{ logs: SyncLogEntry[] }>;
   getAvailableFolders(): Promise<{ folders: string[] }>;
-  getLiveSyncProgress(): Promise<{
-    active: boolean;
-    fileName?: string;
-    current?: number;
-    total?: number;
-    progressBytes?: number;
-    totalBytes?: number;
-    updatedAt?: number;
-  }>;
+  getLiveSyncProgress(): Promise<LiveSyncProgress>;
   backfillLocalMetadata(): Promise<{
     success: boolean;
     repairedCount: number;
@@ -41,6 +56,12 @@ export interface NativeSyncPluginInterface {
     total: number;
     repaired: number;
     fileName: string;
+  }) => void): Promise<{ remove: () => void }>;
+  addListener(eventName: 'syncStateChanged', listenerFunc: (data: {
+    paused: boolean;
+  }) => void): Promise<{ remove: () => void }>;
+  addListener(eventName: 'syncCompleted', listenerFunc: (data: {
+    lastSyncedAt: number;
   }) => void): Promise<{ remove: () => void }>;
 }
 
@@ -162,13 +183,88 @@ export class NativeSyncService {
     return { success: true, message: 'Sync check completed. Camera roll is up to date.' };
   }
 
-  static async getLiveProgress() {
+  static async getLiveProgress(): Promise<LiveSyncProgress> {
     if (this.isAndroid()) {
       try {
-        return await NativeSyncPlugin.getLiveSyncProgress();
+        const prog = await NativeSyncPlugin.getLiveSyncProgress();
+        return {
+          isSyncing: !!prog.isSyncing,
+          isPaused: !!prog.isPaused,
+          lastSyncedAt: prog.lastSyncedAt || 0,
+          statusText: prog.statusText || (prog.isPaused ? 'Paused — Tap Resume to continue backup' : (prog.isSyncing ? 'Syncing...' : 'Idle — All local camera-roll files up to date')),
+          currentFileName: prog.currentFileName || '',
+          currentIndex: prog.currentIndex || 0,
+          totalFiles: prog.totalFiles || 0,
+          bytesUploaded: prog.bytesUploaded || 0,
+          totalBytes: prog.totalBytes || 0,
+          percent: prog.percent || 0,
+          updatedAt: prog.updatedAt
+        };
       } catch {}
     }
-    return { active: false };
+    return {
+      isSyncing: false,
+      isPaused: false,
+      lastSyncedAt: 0,
+      statusText: 'Idle',
+      currentFileName: '',
+      currentIndex: 0,
+      totalFiles: 0,
+      bytesUploaded: 0,
+      totalBytes: 0,
+      percent: 0
+    };
+  }
+
+  static async pauseSync(): Promise<boolean> {
+    if (this.isAndroid()) {
+      try {
+        const res = await NativeSyncPlugin.pauseSync();
+        return res.paused;
+      } catch (e) {
+        console.warn('pauseSync failed:', e);
+      }
+    }
+    return true;
+  }
+
+  static async resumeSync(): Promise<boolean> {
+    if (this.isAndroid()) {
+      try {
+        const res = await NativeSyncPlugin.resumeSync();
+        return !res.paused;
+      } catch (e) {
+        console.warn('resumeSync failed:', e);
+      }
+    }
+    return false;
+  }
+
+  static async stopSync(): Promise<void> {
+    if (this.isAndroid()) {
+      try {
+        await NativeSyncPlugin.stopSync();
+      } catch (e) {
+        console.warn('stopSync failed:', e);
+      }
+    }
+  }
+
+  static async getStatus() {
+    if (this.isAndroid()) {
+      try {
+        return await NativeSyncPlugin.getSyncStatus();
+      } catch (e) {
+        console.warn('getSyncStatus failed:', e);
+      }
+    }
+    const config = await this.getConfig();
+    return {
+      lastSyncedAt: config.lastSyncAt,
+      lastSyncedAtIso: config.lastSyncAt ? new Date(config.lastSyncAt).toISOString() : '',
+      syncEnabled: config.enabled,
+      isPaused: false
+    };
   }
 
   static async runLocalRepair(onProgress?: (data: { current: number; total: number; repaired: number; fileName: string }) => void) {

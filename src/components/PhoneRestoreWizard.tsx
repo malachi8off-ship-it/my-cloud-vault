@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Smartphone,
   Download,
@@ -11,9 +11,11 @@ import {
   Layers,
   ArrowRight,
   HardDrive,
-  Info
+  Info,
+  Loader2
 } from 'lucide-react';
 import { MediaItem, Album, UserProfile } from '../types';
+import { ApiClient } from '../services/api';
 
 interface PhoneRestoreWizardProps {
   media: MediaItem[];
@@ -48,49 +50,99 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
   const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'image' | 'video'>('all');
   const [useManualSelection, setUseManualSelection] = useState<boolean>(false);
 
-  // Filter matching items
-  const matchedItems = useMemo(() => {
+  // Database-wide matched count and size for Smart Filter Rules
+  const [serverStats, setServerStats] = useState<{ total_count: number; total_bytes: number } | null>(null);
+  const [loadingServerStats, setLoadingServerStats] = useState(false);
+  const [fetchingFullBatch, setFetchingFullBatch] = useState(false);
+
+  // Fetch true server-side D1 stats for smart filter rules
+  useEffect(() => {
+    if (useManualSelection) return;
+
+    let cancelled = false;
+    const fetchStats = async () => {
+      setLoadingServerStats(true);
+      try {
+        const params = new URLSearchParams();
+        if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
+        if (selectedAlbumId !== 'all') params.set('album_id', selectedAlbumId);
+        if (mediaTypeFilter !== 'all') params.set('media_type', mediaTypeFilter);
+        if (startDate) params.set('startDate', new Date(startDate).toISOString());
+        if (endDate) {
+          const end = new Date(endDate);
+          end.setHours(23, 59, 59, 999);
+          params.set('endDate', end.toISOString());
+        }
+        params.set('summary_only', 'true');
+
+        const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
+        if (res.ok && !cancelled) {
+          const data = await res.json() as any;
+          setServerStats({
+            total_count: data.total_count || 0,
+            total_bytes: data.total_bytes || 0
+          });
+        }
+      } catch (e) {
+        console.warn('Failed to query restore summary:', e);
+      } finally {
+        if (!cancelled) setLoadingServerStats(false);
+      }
+    };
+
+    fetchStats();
+    return () => { cancelled = true; };
+  }, [uploaderFilter, selectedAlbumId, mediaTypeFilter, startDate, endDate, useManualSelection]);
+
+  // Local matching for manual selection mode
+  const localManualMatchedItems = useMemo(() => {
     if (useManualSelection && selectedManualIds.size > 0) {
       return media.filter(m => selectedManualIds.has(m.id));
     }
+    return [];
+  }, [media, useManualSelection, selectedManualIds]);
 
-    return media.filter(item => {
-      // 1. Uploader filter
-      if (uploaderFilter !== 'all') {
-        const itemUploader = item.uploaded_by || 'Malachi';
-        if (itemUploader.toLowerCase() !== uploaderFilter.toLowerCase()) {
-          return false;
-        }
-      }
+  const handleStartRestoreDownload = async () => {
+    if (useManualSelection) {
+      onStartRestore(localManualMatchedItems);
+      return;
+    }
 
-      // 2. Album filter
-      if (selectedAlbumId !== 'all') {
-        if (selectedAlbumId === 'none' && item.album_id !== null) return false;
-        if (selectedAlbumId !== 'none' && item.album_id !== selectedAlbumId) return false;
-      }
-
-      // 3. Media type filter
-      if (mediaTypeFilter === 'image' && !item.mime_type.startsWith('image/')) return false;
-      if (mediaTypeFilter === 'video' && !item.mime_type.startsWith('video/')) return false;
-
-      // 4. Date range
-      const itemTime = item.taken_at || item.uploaded_at;
-      if (startDate) {
-        const startTimestamp = new Date(startDate).getTime();
-        if (itemTime < startTimestamp) return false;
-      }
+    // Smart rules: query matching items across D1
+    setFetchingFullBatch(true);
+    try {
+      const params = new URLSearchParams();
+      if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
+      if (selectedAlbumId !== 'all') params.set('album_id', selectedAlbumId);
+      if (mediaTypeFilter !== 'all') params.set('media_type', mediaTypeFilter);
+      if (startDate) params.set('startDate', new Date(startDate).toISOString());
       if (endDate) {
-        const endTimestamp = new Date(endDate).getTime() + 86400000;
-        if (itemTime > endTimestamp) return false;
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        params.set('endDate', end.toISOString());
       }
+      params.set('limit', '5000');
 
-      return true;
-    });
-  }, [media, uploaderFilter, selectedAlbumId, mediaTypeFilter, startDate, endDate, useManualSelection, selectedManualIds]);
+      const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json() as any;
+        const allMatchingItems: MediaItem[] = data.items || [];
+        onStartRestore(allMatchingItems);
+      }
+    } catch (e) {
+      console.error('Failed to fetch full restore batch:', e);
+    } finally {
+      setFetchingFullBatch(false);
+    }
+  };
 
-  const totalBytes = useMemo(() => {
-    return matchedItems.reduce((sum, item) => sum + item.file_size, 0);
-  }, [matchedItems]);
+  const displayCount = useManualSelection
+    ? selectedManualIds.size
+    : (serverStats?.total_count ?? 0);
+
+  const displayBytes = useManualSelection
+    ? localManualMatchedItems.reduce((sum, item) => sum + item.file_size, 0)
+    : (serverStats?.total_bytes ?? 0);
 
   const availableUploaders = useMemo(() => {
     const set = new Set<string>();
@@ -252,25 +304,43 @@ export const PhoneRestoreWizard: React.FC<PhoneRestoreWizardProps> = ({
         <div className="space-y-1 text-center sm:text-left">
           <span className="text-[11px] text-slate-400 block font-medium">Matching Restore Batch:</span>
           <div className="flex items-center gap-2">
-            <span className="text-xl font-bold font-mono text-white">
-              {matchedItems.length}
-            </span>
-            <span className="text-xs text-slate-400">files</span>
-            <span className="text-slate-600">•</span>
-            <span className="text-xl font-bold font-mono text-blue-400">
-              {formatBytes(totalBytes)}
-            </span>
-            <span className="text-xs text-slate-400">total</span>
+            {loadingServerStats ? (
+              <div className="flex items-center gap-2 py-1">
+                <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                <span className="text-xs text-slate-400">Scanning Cloud Vault...</span>
+              </div>
+            ) : (
+              <>
+                <span className="text-xl font-bold font-mono text-white">
+                  {displayCount}
+                </span>
+                <span className="text-xs text-slate-400">files</span>
+                <span className="text-slate-600">•</span>
+                <span className="text-xl font-bold font-mono text-blue-400">
+                  {formatBytes(displayBytes)}
+                </span>
+                <span className="text-xs text-slate-400">total</span>
+              </>
+            )}
           </div>
         </div>
 
         <button
-          onClick={() => onStartRestore(matchedItems)}
-          disabled={matchedItems.length === 0}
+          onClick={handleStartRestoreDownload}
+          disabled={displayCount === 0 || fetchingFullBatch}
           className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-95 px-6 py-3 font-semibold text-white shadow-xl shadow-blue-600/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm"
         >
-          <Download className="h-4 w-4" />
-          <span>Start Restore Download ({formatBytes(totalBytes)})</span>
+          {fetchingFullBatch ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Preparing Download Queue...</span>
+            </>
+          ) : (
+            <>
+              <Download className="h-4 w-4" />
+              <span>Start Restore Download ({formatBytes(displayBytes)})</span>
+            </>
+          )}
         </button>
       </div>
 

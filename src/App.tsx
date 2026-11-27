@@ -328,6 +328,22 @@ function VaultApp() {
             }}
             selectedMediaIds={selectedManualIds}
             onToggleSelectMedia={handleToggleSelectMedia}
+            onSelectAllMedia={() => {
+              setSelectedManualIds(new Set(media.map(m => m.id)));
+            }}
+            onClearSelection={() => {
+              setSelectedManualIds(new Set());
+              setSelectionMode(false);
+            }}
+            onRestoreSelected={() => {
+              const selectedItems = media.filter(m => selectedManualIds.has(m.id));
+              if (selectedItems.length > 0) {
+                queueBatchDownloads(selectedItems, 2);
+                setSelectionMode(false);
+                setSelectedManualIds(new Set());
+                setCurrentTab('transfers');
+              }
+            }}
             selectionMode={selectionMode}
             hasMore={hasMoreMedia}
             onLoadMore={loadMoreMedia}

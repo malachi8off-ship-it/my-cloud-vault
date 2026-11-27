@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon, User, CheckSquare, Square, Loader2, Folder } from 'lucide-react';
+import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon, User, CheckSquare, Square, Loader2, Folder, Download, Check } from 'lucide-react';
 import { MediaItem, UserProfile, Album } from '../types';
 import { MediaCard } from './MediaCard';
 import { StorageStatsBar } from './StorageStatsBar';
@@ -24,6 +24,9 @@ interface TimelineGridProps {
   // Selection mode for batch actions / phone restore
   selectedMediaIds?: Set<string>;
   onToggleSelectMedia?: (id: string) => void;
+  onSelectAllMedia?: () => void;
+  onClearSelection?: () => void;
+  onRestoreSelected?: () => void;
   selectionMode?: boolean;
   // Infinite scroll
   hasMore?: boolean;
@@ -50,6 +53,9 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
   onDateChange,
   selectedMediaIds = new Set(),
   onToggleSelectMedia,
+  onSelectAllMedia,
+  onClearSelection,
+  onRestoreSelected,
   selectionMode = false,
   hasMore = false,
   onLoadMore,
@@ -323,6 +329,55 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
           </div>
         )}
       </div>
+
+      {/* Floating Action Toolbar for Multi-Select Mode */}
+      {selectionMode && (
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-lg animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <div className="rounded-2xl bg-vault-900/95 border border-vault-750 p-3 shadow-2xl backdrop-blur-xl flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 pl-1">
+              <span className="font-bold text-white text-sm font-mono">
+                {selectedMediaIds.size}
+              </span>
+              <span className="text-slate-400">selected</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {onSelectAllMedia && (
+                <button
+                  type="button"
+                  onClick={onSelectAllMedia}
+                  className="rounded-xl bg-vault-800 hover:bg-vault-750 px-3 py-1.5 font-medium text-slate-300 transition-colors"
+                >
+                  Select All
+                </button>
+              )}
+
+              {onRestoreSelected && (
+                <button
+                  type="button"
+                  onClick={onRestoreSelected}
+                  disabled={selectedMediaIds.size === 0}
+                  className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 px-3.5 py-1.5 font-semibold text-white shadow-lg shadow-blue-600/30 transition-all"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Restore Selected</span>
+                </button>
+              )}
+
+              {onClearSelection && (
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="p-1.5 rounded-xl bg-vault-800 hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition-colors"
+                  title="Cancel Selection Mode"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

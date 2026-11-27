@@ -1,5 +1,6 @@
 package com.mycloudvault.app;
 
+import android.app.NotificationManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -22,8 +23,12 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -38,6 +43,7 @@ public class BackgroundSyncWorker extends Worker {
 
     private static final int CHUNK_SIZE = 19 * 1024 * 1024; // 19 MB
     private final OkHttpClient client;
+    private int filesProcessedInThisRun = 0;
 
     public BackgroundSyncWorker(@NonNull Context context, @NonNull WorkerParameters workerParams) {
         super(context, workerParams);
@@ -54,6 +60,11 @@ public class BackgroundSyncWorker extends Worker {
         Context context = getApplicationContext();
         SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
 
+        // Check if paused
+        if (prefs.getBoolean("sync_paused", false) || isStopped()) {
+            return Result.success();
+        }
+
         String apiBaseUrl = prefs.getString("apiBaseUrl", "");
         String authToken = prefs.getString("authToken", "");
         String targetAlbumName = prefs.getString("targetAlbumName", "Camera Roll");
@@ -64,7 +75,6 @@ public class BackgroundSyncWorker extends Worker {
             return Result.success();
         }
 
-        // Clean apiBaseUrl trailing slash
         if (apiBaseUrl.endsWith("/")) {
             apiBaseUrl = apiBaseUrl.substring(0, apiBaseUrl.length() - 1);
         }
@@ -79,9 +89,8 @@ public class BackgroundSyncWorker extends Worker {
             watchedFolders.add("DCIM/Camera");
         }
 
-        // Start Foreground Notification while actively syncing
         Intent serviceIntent = new Intent(context, SyncForegroundService.class);
-        serviceIntent.putExtra("file_name", "Camera Roll");
+        serviceIntent.putExtra("file_name", "Scanning camera roll...");
         serviceIntent.putExtra("title", "CloudVault Auto-Sync Active");
         try {
             ContextCompat.startForegroundService(context, serviceIntent);
@@ -89,14 +98,47 @@ public class BackgroundSyncWorker extends Worker {
 
         try {
             scanAndSyncMediaStore(context, apiBaseUrl, authToken, watchedFolders, targetAlbumName, uploadedBy);
-            SyncForegroundService.showComplete(context, "CloudVault Sync Complete", "All camera roll photos and videos backed up.");
+            if (!prefs.getBoolean("sync_paused", false) && !isStopped()) {
+                SyncForegroundService.showComplete(context, "CloudVault Sync Complete", "All camera roll photos and videos backed up.");
+            }
         } catch (Exception e) {
             e.printStackTrace();
         } finally {
-            context.stopService(serviceIntent);
+            // Persist last_synced_at if at least 1 file was processed or checked
+            if (filesProcessedInThisRun > 0) {
+                recordLastSyncedAt(context);
+            }
+
+            // Always clear the ongoing notification
+            try {
+                NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.cancel(SyncForegroundService.NOTIFICATION_ID);
+                }
+            } catch (Exception ignored) {}
+
+            try {
+                context.stopService(serviceIntent);
+            } catch (Exception ignored) {}
+
+            // Set final idle or paused state
+            boolean isPaused = prefs.getBoolean("sync_paused", false);
+            updateFinalState(context, isPaused);
         }
 
         return Result.success();
+    }
+
+    private static class MediaFileItem {
+        long id;
+        String fileName;
+        long fileSize;
+        String mimeType;
+        long dateModified;
+        long takenAt;
+        String folderName;
+        String path;
+        Uri baseUri;
     }
 
     private void scanAndSyncMediaStore(
@@ -108,8 +150,8 @@ public class BackgroundSyncWorker extends Worker {
             String uploadedBy
     ) {
         ContentResolver cr = context.getContentResolver();
+        SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
 
-        // 1. Scan Images and Videos
         Uri[] uris = new Uri[] {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -126,7 +168,11 @@ public class BackgroundSyncWorker extends Worker {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.MediaColumns.DATA
         };
 
+        List<MediaFileItem> matchedItems = new ArrayList<>();
+
         for (Uri uri : uris) {
+            if (isStopped() || prefs.getBoolean("sync_paused", false)) return;
+
             try (Cursor cursor = cr.query(uri, projection, null, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
                 if (cursor == null) continue;
 
@@ -145,9 +191,7 @@ public class BackgroundSyncWorker extends Worker {
                         ? cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
                         : cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA);
 
-                int totalCount = cursor.getCount();
-                int processedCount = 0;
-                while (cursor.moveToNext() && processedCount < 20) {
+                while (cursor.moveToNext()) {
                     long id = cursor.getLong(idCol);
                     String fileName = cursor.getString(nameCol);
                     long fileSize = cursor.getLong(sizeCol);
@@ -171,7 +215,6 @@ public class BackgroundSyncWorker extends Worker {
 
                     if (fileName == null || fileSize <= 0) continue;
 
-                    // Check if path matches watched folders
                     boolean isWatched = false;
                     for (String folder : watchedFolders) {
                         if (path != null && path.contains(folder)) {
@@ -182,27 +225,59 @@ public class BackgroundSyncWorker extends Worker {
 
                     if (!isWatched && !watchedFolders.isEmpty()) continue;
 
-                    // Update ongoing notification progress
-                    int displayIndex = processedCount + 1;
-                    SyncForegroundService.updateProgress(
-                            context,
-                            "CloudVault Auto-Sync Active",
-                            "Uploading " + displayIndex + "/" + Math.min(20, totalCount) + ": " + fileName,
-                            100,
-                            0
-                    );
-
-                    // Update SharedPreferences live state for Transfers tab polling
-                    updateSyncLiveState(context, fileName, displayIndex, Math.min(20, totalCount), 0, fileSize);
-
-                    Uri contentUri = Uri.withAppendedPath(uri, String.valueOf(id));
-                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, takenAt, folderName, apiBaseUrl, authToken, uploadedBy, displayIndex, Math.min(20, totalCount));
-                    if (synced) {
-                        processedCount++;
-                    }
+                    MediaFileItem item = new MediaFileItem();
+                    item.id = id;
+                    item.fileName = fileName;
+                    item.fileSize = fileSize;
+                    item.mimeType = mimeType;
+                    item.dateModified = dateModified;
+                    item.takenAt = takenAt;
+                    item.folderName = folderName;
+                    item.path = path;
+                    item.baseUri = uri;
+                    matchedItems.add(item);
                 }
             } catch (Exception e) {
                 e.printStackTrace();
+            }
+        }
+
+        int totalCount = matchedItems.size();
+        if (totalCount == 0) return;
+
+        for (int i = 0; i < totalCount; i++) {
+            if (isStopped() || prefs.getBoolean("sync_paused", false)) {
+                return;
+            }
+
+            MediaFileItem item = matchedItems.get(i);
+            int displayIndex = i + 1;
+
+            // Resolve folder name
+            String resolvedFolder = item.folderName;
+            if (targetAlbumName != null && !targetAlbumName.trim().isEmpty() &&
+                !targetAlbumName.equalsIgnoreCase("Camera Roll") &&
+                !targetAlbumName.equalsIgnoreCase("Default (Camera Roll)")) {
+                resolvedFolder = targetAlbumName.trim();
+            }
+
+            // Initial progress notification for this item
+            int overallPercent = (int) ((((double) i) / (double) totalCount) * 100.0);
+            SyncForegroundService.updateProgress(
+                    context,
+                    "CloudVault Auto-Sync Active",
+                    "Uploading " + displayIndex + "/" + totalCount + ": " + item.fileName,
+                    100,
+                    overallPercent
+            );
+
+            updateSyncLiveState(context, item.fileName, displayIndex, totalCount, 0, item.fileSize, overallPercent, "Syncing " + item.fileName);
+
+            Uri contentUri = Uri.withAppendedPath(item.baseUri, String.valueOf(item.id));
+            boolean synced = syncSingleMedia(context, contentUri, item.fileName, item.fileSize, item.mimeType, item.takenAt, resolvedFolder, apiBaseUrl, authToken, uploadedBy, displayIndex, totalCount);
+            if (synced) {
+                filesProcessedInThisRun++;
+                recordLastSyncedAt(context);
             }
         }
     }
@@ -221,6 +296,9 @@ public class BackgroundSyncWorker extends Worker {
             int currentItemIndex,
             int totalItemsInBatch
     ) {
+        SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
+        if (isStopped() || prefs.getBoolean("sync_paused", false)) return false;
+
         try {
             // Step 1: Check duplicate
             JSONObject dupBody = new JSONObject();
@@ -238,10 +316,18 @@ public class BackgroundSyncWorker extends Worker {
                     JSONObject resJson = new JSONObject(resp.body().string());
                     if (resJson.optBoolean("exists", false)) {
                         appendSyncLog(context, fileName, "duplicate_skipped", null);
-                        return false;
+                        // File verified as already backed up!
+                        filesProcessedInThisRun++;
+                        recordLastSyncedAt(context);
+
+                        int itemFinishPercent = (int) ((((double) currentItemIndex) / (double) totalItemsInBatch) * 100.0);
+                        updateSyncLiveState(context, fileName, currentItemIndex, totalItemsInBatch, fileSize, fileSize, itemFinishPercent, "Already backed up: " + fileName);
+                        return true;
                     }
                 }
             }
+
+            if (isStopped() || prefs.getBoolean("sync_paused", false)) return false;
 
             // Step 2: Split and upload 19 MB chunks
             int totalChunks = (int) Math.max(1, Math.ceil((double) fileSize / CHUNK_SIZE));
@@ -252,6 +338,10 @@ public class BackgroundSyncWorker extends Worker {
 
                 byte[] buffer = new byte[64 * 1024];
                 for (int chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+                    if (isStopped() || prefs.getBoolean("sync_paused", false)) {
+                        return false;
+                    }
+
                     ByteArrayOutputStream chunkStream = new ByteArrayOutputStream();
                     long chunkBytesRead = 0;
                     int bytesToRead;
@@ -293,18 +383,34 @@ public class BackgroundSyncWorker extends Worker {
                         item.put("chunk_size", chunkJson.getInt("chunk_size"));
                         completedChunks.put(item);
 
-                        int percent = (int) Math.min(100, Math.round(((double) (chunkIndex + 1) / totalChunks) * 100));
+                        // Accurate floating point notification progress
+                        double chunkFraction = ((double) (chunkIndex + 1)) / (double) totalChunks;
+                        int overallPercent = (int) ((((double) (currentItemIndex - 1) + chunkFraction) / (double) Math.max(1, totalItemsInBatch)) * 100.0);
+                        long currentFileUploadedBytes = Math.min(fileSize, (long) (chunkIndex + 1) * CHUNK_SIZE);
+
                         SyncForegroundService.updateProgress(
                                 context,
                                 "CloudVault Auto-Sync (" + currentItemIndex + "/" + totalItemsInBatch + ")",
-                                fileName + " - " + percent + "%",
+                                fileName + " (" + overallPercent + "%)",
                                 100,
-                                percent
+                                overallPercent
                         );
-                        updateSyncLiveState(context, fileName, currentItemIndex, totalItemsInBatch, (long) (chunkIndex + 1) * CHUNK_SIZE, fileSize);
+
+                        updateSyncLiveState(
+                                context,
+                                fileName,
+                                currentItemIndex,
+                                totalItemsInBatch,
+                                currentFileUploadedBytes,
+                                fileSize,
+                                overallPercent,
+                                "Uploading " + fileName + " (" + (int) (chunkFraction * 100) + "%)"
+                        );
                     }
                 }
             }
+
+            if (isStopped() || prefs.getBoolean("sync_paused", false)) return false;
 
             // Step 3: Complete media commit
             String mediaId = UUID.randomUUID().toString();
@@ -333,7 +439,11 @@ public class BackgroundSyncWorker extends Worker {
             try (Response completeResp = client.newCall(completeReq).execute()) {
                 if (completeResp.isSuccessful()) {
                     appendSyncLog(context, fileName, "synced", null);
-                    clearSyncLiveState(context);
+                    filesProcessedInThisRun++;
+                    recordLastSyncedAt(context);
+
+                    int overallPercent = (int) ((((double) currentItemIndex) / (double) totalItemsInBatch) * 100.0);
+                    updateSyncLiveState(context, fileName, currentItemIndex, totalItemsInBatch, fileSize, fileSize, overallPercent, "Backed up " + fileName);
                     return true;
                 } else {
                     throw new Exception("Complete failed: " + completeResp.code());
@@ -341,7 +451,6 @@ public class BackgroundSyncWorker extends Worker {
             }
         } catch (Exception e) {
             appendSyncLog(context, fileName, "failed", e.getMessage());
-            clearSyncLiveState(context);
             return false;
         }
     }
@@ -361,7 +470,6 @@ public class BackgroundSyncWorker extends Worker {
                 }
                 retriever.release();
             } else {
-                // Image thumbnail with inSampleSize downscale
                 BitmapFactory.Options boundsOptions = new BitmapFactory.Options();
                 boundsOptions.inJustDecodeBounds = true;
                 try (InputStream is = context.getContentResolver().openInputStream(uri)) {
@@ -419,25 +527,65 @@ public class BackgroundSyncWorker extends Worker {
         return null;
     }
 
-    private void updateSyncLiveState(Context context, String fileName, int current, int total, long progressBytes, long totalBytes) {
+    private void updateSyncLiveState(
+            Context context,
+            String fileName,
+            int current,
+            int total,
+            long progressBytes,
+            long totalBytes,
+            int percent,
+            String statusText
+    ) {
         try {
             SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
             JSONObject live = new JSONObject();
-            live.put("active", true);
-            live.put("fileName", fileName);
-            live.put("current", current);
-            live.put("total", total);
-            live.put("progressBytes", Math.min(progressBytes, totalBytes));
+            live.put("isSyncing", true);
+            live.put("isPaused", false);
+            live.put("lastSyncedAt", prefs.getLong("last_synced_at", 0));
+            live.put("statusText", statusText != null ? statusText : ("Syncing " + fileName));
+            live.put("currentFileName", fileName != null ? fileName : "");
+            live.put("currentIndex", current);
+            live.put("totalFiles", total);
+            live.put("bytesUploaded", Math.min(progressBytes, totalBytes));
             live.put("totalBytes", totalBytes);
+            live.put("percent", percent);
             live.put("updatedAt", System.currentTimeMillis());
             prefs.edit().putString("liveSyncProgress", live.toString()).apply();
         } catch (Exception ignored) {}
     }
 
-    private void clearSyncLiveState(Context context) {
+    private void updateFinalState(Context context, boolean isPaused) {
         try {
             SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
-            prefs.edit().remove("liveSyncProgress").apply();
+            JSONObject live = new JSONObject();
+            live.put("isSyncing", false);
+            live.put("isPaused", isPaused);
+            live.put("lastSyncedAt", prefs.getLong("last_synced_at", 0));
+            live.put("statusText", isPaused ? "Paused — Tap Resume to continue backup" : "Idle — All local camera-roll files up to date");
+            live.put("currentFileName", "");
+            live.put("currentIndex", 0);
+            live.put("totalFiles", 0);
+            live.put("bytesUploaded", 0);
+            live.put("totalBytes", 0);
+            live.put("percent", 0);
+            live.put("updatedAt", System.currentTimeMillis());
+            prefs.edit().putString("liveSyncProgress", live.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static void recordLastSyncedAt(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences("cloudvault_native_sync", Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+            String iso = sdf.format(new Date(now));
+
+            prefs.edit()
+                    .putLong("last_synced_at", now)
+                    .putString("last_synced_at_iso", iso)
+                    .apply();
         } catch (Exception ignored) {}
     }
 
@@ -455,7 +603,6 @@ public class BackgroundSyncWorker extends Worker {
                 entry.put("error", error);
             }
 
-            // Prepend log
             JSONArray updated = new JSONArray();
             updated.put(entry);
             for (int i = 0; i < Math.min(logs.length(), 49); i++) {

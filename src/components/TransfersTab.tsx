@@ -38,36 +38,59 @@ export const TransfersTab: React.FC = () => {
 
   const [activeTabSection, setActiveTabSection] = useState<'all' | 'uploads' | 'sync' | 'downloads'>('all');
   const [liveSync, setLiveSync] = useState<LiveSyncProgress>({
-    active: false,
-    current: 0,
-    total: 0,
-    currentFile: '',
-    progressBytes: 0,
+    isSyncing: false,
+    isPaused: false,
+    lastSyncedAt: 0,
+    statusText: 'Idle',
+    currentFileName: '',
+    currentIndex: 0,
+    totalFiles: 0,
+    bytesUploaded: 0,
     totalBytes: 0,
-    speedBytesPerSec: 0,
-    statusText: 'Idle'
+    percent: 0
   });
   const [isAndroid, setIsAndroid] = useState(false);
 
   useEffect(() => {
     setIsAndroid(NativeSyncService.isAndroid());
 
-    // Poll live native sync progress every 2 seconds
-    const interval = setInterval(async () => {
+    const update = async () => {
       try {
         const prog = await NativeSyncService.getLiveProgress();
         setLiveSync(prog);
       } catch (e) {
         // Not on Android or not active
       }
-    }, 2000);
+    };
+    update();
+
+    // Poll live native sync progress every 1.5 seconds
+    const interval = setInterval(update, 1500);
 
     return () => clearInterval(interval);
   }, []);
 
+  const handlePauseSync = async () => {
+    await NativeSyncService.pauseSync();
+    const prog = await NativeSyncService.getLiveProgress();
+    setLiveSync(prog);
+  };
+
+  const handleResumeSync = async () => {
+    await NativeSyncService.resumeSync();
+    const prog = await NativeSyncService.getLiveProgress();
+    setLiveSync(prog);
+  };
+
+  const handleStopSync = async () => {
+    await NativeSyncService.stopSync();
+    const prog = await NativeSyncService.getLiveProgress();
+    setLiveSync(prog);
+  };
+
   const manualUploads = transfers.filter(t => t.type === 'upload');
   const downloads = transfers.filter(t => t.type === 'download');
-  const activeCount = transfers.filter(t => t.status === 'running' || t.status === 'queued').length + (liveSync.active ? 1 : 0);
+  const activeCount = transfers.filter(t => t.status === 'running' || t.status === 'queued').length + (liveSync.isSyncing ? 1 : 0);
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
@@ -136,7 +159,7 @@ export const TransfersTab: React.FC = () => {
               : 'text-slate-400 hover:text-slate-200 hover:bg-vault-900'
           }`}
         >
-          Android Auto-Sync {liveSync.active && <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />}
+          Android Auto-Sync {liveSync.isSyncing && <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />}
         </button>
         <button
           onClick={() => setActiveTabSection('downloads')}
@@ -153,58 +176,97 @@ export const TransfersTab: React.FC = () => {
       {/* Section 1: Android Background Auto-Sync Live Worker */}
       {(activeTabSection === 'all' || activeTabSection === 'sync') && (
         <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-                liveSync.active ? 'bg-emerald-600/20 text-emerald-400' : 'bg-slate-800 text-slate-400'
+                liveSync.isSyncing
+                  ? 'bg-emerald-600/20 text-emerald-400'
+                  : liveSync.isPaused
+                  ? 'bg-amber-600/20 text-amber-400'
+                  : 'bg-slate-800 text-slate-400'
               }`}>
                 <Smartphone className="h-5 w-5" />
               </div>
               <div>
                 <h3 className="font-semibold text-white text-sm">Native Android Background Auto-Sync</h3>
                 <p className="text-xs text-slate-400">
-                  {liveSync.active
-                    ? `Active: ${liveSync.statusText}`
+                  {liveSync.isSyncing
+                    ? `Active: ${liveSync.currentFileName || liveSync.statusText}`
+                    : liveSync.isPaused
+                    ? 'Paused — Tap Resume to continue backup'
                     : isAndroid
-                    ? 'Idle (Background worker executes automatically every 15 mins)'
+                    ? (liveSync.statusText || 'Idle — All local camera-roll files up to date')
                     : 'Web Browser Mode (Active auto-sync requires Android APK)'}
                 </p>
               </div>
             </div>
 
-            {liveSync.active ? (
-              <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-400 animate-pulse">
-                <RotateCw className="h-3 w-3 animate-spin" />
-                Syncing ({liveSync.current}/{liveSync.total})
-              </span>
-            ) : (
-              <span className="rounded-full bg-vault-800 border border-vault-750 px-2.5 py-1 text-xs text-slate-400">
-                Standby
-              </span>
-            )}
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              {liveSync.isSyncing ? (
+                <>
+                  <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-400 animate-pulse">
+                    <RotateCw className="h-3 w-3 animate-spin" />
+                    Syncing ({liveSync.currentIndex}/{liveSync.totalFiles})
+                  </span>
+                  <button
+                    onClick={handlePauseSync}
+                    className="flex items-center gap-1 rounded-xl bg-vault-800 hover:bg-vault-750 border border-vault-700 px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors"
+                    title="Pause Background Sync"
+                  >
+                    <Pause className="h-3 w-3" />
+                    <span>Pause</span>
+                  </button>
+                  <button
+                    onClick={handleStopSync}
+                    className="flex items-center gap-1 rounded-xl bg-vault-800 hover:bg-red-500/20 border border-vault-700 px-2.5 py-1 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors"
+                    title="Stop Background Sync"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Stop</span>
+                  </button>
+                </>
+              ) : liveSync.isPaused ? (
+                <>
+                  <span className="rounded-full bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-400">
+                    Paused
+                  </span>
+                  <button
+                    onClick={handleResumeSync}
+                    className="flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-1 text-xs font-medium text-white transition-colors shadow-sm"
+                  >
+                    <Play className="h-3 w-3" />
+                    <span>Resume</span>
+                  </button>
+                </>
+              ) : (
+                <span className="rounded-full bg-vault-800 border border-vault-750 px-2.5 py-1 text-xs text-slate-400">
+                  Standby
+                </span>
+              )}
+            </div>
           </div>
 
-          {liveSync.active && (
+          {liveSync.isSyncing && (
             <div className="rounded-xl bg-vault-950 border border-vault-850 p-4 space-y-3">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-mono text-slate-200 truncate max-w-[280px]">
-                  {liveSync.currentFile || 'Processing media...'}
+                  {liveSync.currentFileName || 'Processing camera roll...'}
                 </span>
                 <span className="text-slate-400 font-mono">
-                  {formatBytes(liveSync.progressBytes)} / {formatBytes(liveSync.totalBytes)}
+                  {formatBytes(liveSync.bytesUploaded)} / {formatBytes(liveSync.totalBytes)}
                 </span>
               </div>
               <div className="h-2 w-full rounded-full bg-vault-800 overflow-hidden">
                 <div
                   className="h-full bg-emerald-500 transition-all duration-300"
                   style={{
-                    width: `${liveSync.totalBytes > 0 ? (liveSync.progressBytes / liveSync.totalBytes) * 100 : 0}%`
+                    width: `${liveSync.totalBytes > 0 ? Math.min(100, Math.round((liveSync.bytesUploaded / liveSync.totalBytes) * 100)) : liveSync.percent || 0}%`
                   }}
                 />
               </div>
               <div className="flex items-center justify-between text-[11px] text-slate-500">
                 <span>{liveSync.statusText}</span>
-                <span>Batch {liveSync.current} of {liveSync.total}</span>
+                <span>File {liveSync.currentIndex} of {liveSync.totalFiles} ({liveSync.percent}%)</span>
               </div>
             </div>
           )}

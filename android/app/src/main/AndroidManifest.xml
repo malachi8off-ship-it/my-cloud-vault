@@ -49,6 +49,15 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Receiver for Notification Pause Action -->
+        <receiver
+            android:name=".SyncReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.mycloudvault.app.ACTION_PAUSE_SYNC" />
+            </intent-filter>
+        </receiver>
     </application>
 
     <!-- Permissions for Background Sync & Camera Roll Access -->
