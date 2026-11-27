@@ -55,6 +55,26 @@ export class ApiClient {
     return `${API_BASE_URL}${cleanPath}`;
   }
 
+  static getSyncToken(): string | null {
+    if (this.cachedToken) return this.cachedToken;
+    try {
+      const localVal = localStorage.getItem(TOKEN_KEY);
+      if (localVal) {
+        this.cachedToken = localVal;
+        return localVal;
+      }
+    } catch {}
+    return null;
+  }
+
+  static getAuthenticatedUrl(path: string): string {
+    const base = this.getFullUrl(path);
+    const token = this.getSyncToken();
+    if (!token) return base;
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}token=${encodeURIComponent(token)}`;
+  }
+
   static async fetchWithAuth(path: string, options: RequestInit = {}): Promise<Response> {
     const url = this.getFullUrl(path);
     const headers = new Headers(options.headers || {});

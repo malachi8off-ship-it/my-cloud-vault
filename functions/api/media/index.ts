@@ -17,10 +17,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     const type = url.searchParams.get('type'); // 'image', 'video', 'all'
     const startDate = url.searchParams.get('startDate'); // timestamp
     const endDate = url.searchParams.get('endDate');     // timestamp
-    const limit = Math.min(parseInt(url.searchParams.get('limit') || '100', 10), 500);
+    const limit = Math.min(parseInt(url.searchParams.get('limit') || '60', 10), 200);
     const offset = parseInt(url.searchParams.get('offset') || '0', 10);
 
-    let query = 'SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, COALESCE(uploaded_by, \'Malachi\') AS uploaded_by FROM media WHERE 1=1';
+    let query = "SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, CASE WHEN thumbnail_base64 IS NOT NULL AND thumbnail_base64 != '' THEN 1 ELSE 0 END AS has_thumbnail, COALESCE(uploaded_by, 'Malachi') AS uploaded_by FROM media WHERE 1=1";
     const params: any[] = [];
 
     if (q) {

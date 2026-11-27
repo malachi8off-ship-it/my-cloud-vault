@@ -18,7 +18,7 @@ import {
 import { MediaItem, Album } from '../types';
 import { ApiClient } from '../services/api';
 import { useTransfer } from '../hooks/useTransfer';
-import { backfillThumbnail } from '../services/backfill';
+import { enqueuePhotoBackfill } from '../services/backfill';
 
 interface LightboxProps {
   media: MediaItem | null;
@@ -58,10 +58,10 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
   useEffect(() => {
     setCurrentMedia(media);
-    if (media && !media.thumbnail_base64) {
-      backfillThumbnail(media).then((b64) => {
+    if (media && !media.thumbnail_base64 && !media.has_thumbnail && media.is_chunked === 0 && media.mime_type.toLowerCase().startsWith('image/')) {
+      enqueuePhotoBackfill(media).then((b64) => {
         if (b64) {
-          setCurrentMedia(prev => prev && prev.id === media.id ? { ...prev, thumbnail_base64: b64 } : prev);
+          setCurrentMedia(prev => prev && prev.id === media.id ? { ...prev, thumbnail_base64: b64, has_thumbnail: 1 } : prev);
         }
       });
     }
@@ -99,7 +99,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
   const isVideo = currentMedia.mime_type.toLowerCase().startsWith('video/');
   // Direct chunk stream for single-chunk media, or thumbnail fallback
-  const firstChunkUrl = ApiClient.getFullUrl(`/api/media/${currentMedia.id}/chunk/0`);
+  const firstChunkUrl = ApiClient.getAuthenticatedUrl(`/api/media/${currentMedia.id}/chunk/0`);
 
   const handleDelete = async () => {
     setDeleting(true);

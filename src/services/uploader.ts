@@ -303,6 +303,7 @@ export class UploadWorkerPool {
       body: JSON.stringify({
         id: this.mediaId,
         album_id: this.albumId,
+        folder_name: this.albumId ? undefined : 'Manual Uploads',
         file_name: this.file.name,
         mime_type: this.file.type || 'application/octet-stream',
         file_size: this.file.size,

@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { Play, Layers, Film, User } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Play, Layers, Film, User, FileText } from 'lucide-react';
 import { MediaItem } from '../types';
-import { backfillThumbnail } from '../services/backfill';
+import { ApiClient } from '../services/api';
+import { enqueuePhotoBackfill } from '../services/backfill';
 
 interface MediaCardProps {
   media: MediaItem;
@@ -20,6 +21,12 @@ function formatBytes(bytes: number, decimals = 1): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
 
+function getFileExtension(fileName: string): string {
+  const parts = fileName.split('.');
+  if (parts.length < 2) return '';
+  return parts.pop()?.toUpperCase().slice(0, 5) || '';
+}
+
 export const MediaCard: React.FC<MediaCardProps> = ({
   media,
   onClick,
@@ -28,28 +35,54 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   selectionMode = false
 }) => {
   const isVideo = media.mime_type.toLowerCase().startsWith('video/');
+  const isImage = media.mime_type.toLowerCase().startsWith('image/');
   const uploaderName = media.uploaded_by || 'Malachi';
-  const [thumb, setThumb] = useState<string | null>(media.thumbnail_base64 || null);
+  const hasStoredThumb = Boolean(media.thumbnail_base64 || media.has_thumbnail);
 
+  const [backfilledThumb, setBackfilledThumb] = useState<string | null>(media.thumbnail_base64 || null);
+  const [thumbLoadFailed, setThumbLoadFailed] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  const thumbUrl = backfilledThumb
+    ? backfilledThumb
+    : hasStoredThumb && !thumbLoadFailed
+      ? ApiClient.getAuthenticatedUrl(`/api/media/${media.id}/thumb`)
+      : null;
+
+  // Lazy viewport-only backfill ONLY for single-chunk photos with missing thumbnail
   useEffect(() => {
-    if (media.thumbnail_base64) {
-      setThumb(media.thumbnail_base64);
-    } else {
-      // Lazy client-side backfill when card renders without a thumbnail
-      let mounted = true;
-      backfillThumbnail(media).then((b64) => {
-        if (mounted && b64) {
-          setThumb(b64);
+    if (thumbUrl || !isImage || media.is_chunked !== 0) return;
+
+    const el = cardRef.current;
+    if (!el) return;
+
+    let cancelled = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          observer.disconnect();
+          enqueuePhotoBackfill(media).then((b64) => {
+            if (!cancelled && b64) {
+              setBackfilledThumb(b64);
+            }
+          });
         }
-      });
-      return () => {
-        mounted = false;
-      };
-    }
-  }, [media.id, media.thumbnail_base64]);
+      },
+      { rootMargin: '150px' }
+    );
+
+    observer.observe(el);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [media, thumbUrl, isImage]);
+
+  const ext = getFileExtension(media.file_name);
 
   return (
     <div
+      ref={cardRef}
       onClick={selectionMode ? onSelect : onClick}
       className={`group relative aspect-square overflow-hidden rounded-xl bg-vault-900 border cursor-pointer select-none transition-all duration-200 ${
         selected
@@ -57,17 +90,30 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           : 'border-vault-800/60 hover:border-vault-700 hover:shadow-lg'
       }`}
     >
-      {/* Thumbnail or Placeholder */}
-      {thumb ? (
+      {/* Thumbnail or Styled Placeholder */}
+      {thumbUrl ? (
         <img
-          src={thumb}
+          src={thumbUrl}
           alt={media.file_name}
           loading="lazy"
+          decoding="async"
+          onError={() => setThumbLoadFailed(true)}
           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
         />
       ) : (
-        <div className="flex h-full w-full items-center justify-center bg-vault-850 text-slate-500">
-          {isVideo ? <Film className="h-8 w-8" /> : <div className="text-xs">No Preview</div>}
+        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-vault-850 to-vault-950 text-slate-400 p-3 text-center">
+          <div className={`mb-1.5 flex h-10 w-10 items-center justify-center rounded-xl border ${
+            isVideo
+              ? 'bg-blue-500/10 border-blue-500/25 text-blue-400'
+              : 'bg-slate-800/60 border-slate-700/50 text-slate-400'
+          }`}>
+            {isVideo ? <Film className="h-5 w-5" /> : <FileText className="h-5 w-5" />}
+          </div>
+          {ext && (
+            <span className="rounded bg-black/40 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-slate-300">
+              {ext}
+            </span>
+          )}
         </div>
       )}
 

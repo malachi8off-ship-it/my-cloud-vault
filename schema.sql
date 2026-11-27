@@ -57,6 +57,7 @@ CREATE INDEX IF NOT EXISTS idx_media_album_id ON media(album_id);
 CREATE INDEX IF NOT EXISTS idx_media_uploaded_by ON media(uploaded_by);
 CREATE INDEX IF NOT EXISTS idx_media_taken_at ON media(taken_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_uploaded_at ON media(uploaded_at DESC);
+CREATE INDEX IF NOT EXISTS idx_media_sort ON media(COALESCE(taken_at, uploaded_at) DESC, uploaded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_file_name_size ON media(file_name, file_size);
 CREATE INDEX IF NOT EXISTS idx_media_chunks_media_id ON media_chunks(media_id);
 CREATE INDEX IF NOT EXISTS idx_media_chunks_unique ON media_chunks(media_id, chunk_index);

@@ -10,6 +10,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const {
       id,
       album_id = null,
+      folder_name = null,
       file_name,
       mime_type,
       file_size,
@@ -28,6 +29,30 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const uploadedAt = Date.now();
     const mediaTakenAt = taken_at || uploadedAt;
 
+    // Resolve album_id: if album_id is empty and folder_name is provided, find or auto-create matching album
+    let resolvedAlbumId: string | null = album_id || null;
+    const cleanFolderName = folder_name ? String(folder_name).trim() : '';
+
+    if (!resolvedAlbumId && cleanFolderName) {
+      const existingAlbum = await env.DB.prepare(
+        'SELECT id, cover_thumbnail FROM albums WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1'
+      ).bind(cleanFolderName).first<{ id: string; cover_thumbnail: string | null }>();
+
+      if (existingAlbum) {
+        resolvedAlbumId = existingAlbum.id;
+        if (!existingAlbum.cover_thumbnail && thumbnail_base64) {
+          await env.DB.prepare(
+            'UPDATE albums SET cover_thumbnail = ? WHERE id = ?'
+          ).bind(thumbnail_base64, resolvedAlbumId).run();
+        }
+      } else {
+        resolvedAlbumId = crypto.randomUUID();
+        await env.DB.prepare(
+          'INSERT INTO albums (id, name, cover_thumbnail, created_at) VALUES (?, ?, ?, ?)'
+        ).bind(resolvedAlbumId, cleanFolderName, thumbnail_base64 || null, uploadedAt).run();
+      }
+    }
+
     // Sort chunks by chunk_index to ensure exact sequence
     const sortedChunks = [...chunks].sort((a, b) => a.chunk_index - b.chunk_index);
 
@@ -42,7 +67,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         id,
-        album_id || null,
+        resolvedAlbumId,
         file_name,
         mime_type,
         file_size,
@@ -80,7 +105,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       success: true,
       media: {
         id,
-        album_id,
+        album_id: resolvedAlbumId,
         file_name,
         mime_type,
         file_size,

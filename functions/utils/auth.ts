@@ -83,6 +83,15 @@ export function extractAuthToken(request: Request): string | null {
     }
   }
 
+  // 3. Check ?token= query parameter (for native <img> / <video> tag loading on cross-origin Capacitor WebView)
+  try {
+    const url = new URL(request.url);
+    const queryToken = url.searchParams.get('token');
+    if (queryToken) {
+      return queryToken.trim();
+    }
+  } catch {}
+
   return null;
 }
 

@@ -93,7 +93,7 @@ function VaultApp() {
       if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
       if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
       if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
-      params.set('limit', '100');
+      params.set('limit', '60');
       params.set('offset', '0');
 
       const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
@@ -123,7 +123,7 @@ function VaultApp() {
       if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
       if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
       if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
-      params.set('limit', '100');
+      params.set('limit', '60');
       params.set('offset', String(media.length));
 
       const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
@@ -221,6 +221,20 @@ function VaultApp() {
     await ApiClient.fetchWithAuth(`/api/albums/${id}`, { method: 'DELETE' });
     await loadAlbums();
     await loadMedia();
+  };
+
+  const handleOrganizeAlbums = async () => {
+    const res = await ApiClient.fetchWithAuth('/api/albums/organize-existing', {
+      method: 'POST'
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({})) as any;
+      throw new Error(err?.error || 'Failed to auto-organize folders');
+    }
+    const data = await res.json() as { organizedCount: number; albumsCreated: number };
+    await loadAlbums();
+    await loadMedia();
+    return data;
   };
 
   const handleDeleteMedia = async (id: string) => {
@@ -332,6 +346,7 @@ function VaultApp() {
               loading={loadingAlbums}
               onSelectAlbum={(album) => setSelectedAlbum(album)}
               onCreateAlbum={handleCreateAlbum}
+              onOrganizeFolders={handleOrganizeAlbums}
             />
           )
         )}

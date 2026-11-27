@@ -120,6 +120,7 @@ public class BackgroundSyncWorker extends Worker {
                 MediaStore.MediaColumns.MIME_TYPE,
                 MediaStore.MediaColumns.DATE_MODIFIED,
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? MediaStore.MediaColumns.DATE_TAKEN : MediaStore.MediaColumns.DATE_MODIFIED,
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? MediaStore.MediaColumns.BUCKET_DISPLAY_NAME : MediaStore.MediaColumns.DATA,
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.MediaColumns.DATA
         };
 
@@ -134,6 +135,9 @@ public class BackgroundSyncWorker extends Worker {
                 int dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED);
                 int takenCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                         ? cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                        : -1;
+                int bucketCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
                         : -1;
                 int pathCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                         ? cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
@@ -153,6 +157,13 @@ public class BackgroundSyncWorker extends Worker {
                             takenAt = val;
                         }
                     }
+                    String folderName = "Camera";
+                    if (bucketCol != -1 && !cursor.isNull(bucketCol)) {
+                        String bucket = cursor.getString(bucketCol);
+                        if (bucket != null && !bucket.trim().isEmpty()) {
+                            folderName = bucket.trim();
+                        }
+                    }
                     String path = cursor.getString(pathCol);
 
                     if (fileName == null || fileSize <= 0) continue;
@@ -169,7 +180,7 @@ public class BackgroundSyncWorker extends Worker {
                     if (!isWatched && !watchedFolders.isEmpty()) continue;
 
                     Uri contentUri = Uri.withAppendedPath(uri, String.valueOf(id));
-                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, takenAt, apiBaseUrl, authToken, uploadedBy);
+                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, takenAt, folderName, apiBaseUrl, authToken, uploadedBy);
                     if (synced) {
                         processedCount++;
                     }
@@ -187,6 +198,7 @@ public class BackgroundSyncWorker extends Worker {
             long fileSize,
             String mimeType,
             long dateModified,
+            String folderName,
             String apiBaseUrl,
             String authToken,
             String uploadedBy
@@ -276,6 +288,7 @@ public class BackgroundSyncWorker extends Worker {
             completeBody.put("taken_at", dateModified);
             completeBody.put("chunks", completedChunks);
             completeBody.put("uploaded_by", uploadedBy != null ? uploadedBy : "Malachi");
+            completeBody.put("folder_name", folderName != null && !folderName.isEmpty() ? folderName : "Camera");
 
             String thumbnailBase64 = generateNativeThumbnail(context, contentUri, mimeType);
             if (thumbnailBase64 != null && !thumbnailBase64.isEmpty()) {
@@ -329,7 +342,7 @@ public class BackgroundSyncWorker extends Worker {
 
                 int origWidth = boundsOptions.outWidth;
                 int origHeight = boundsOptions.outHeight;
-                int targetWidth = 240;
+                int targetWidth = 200;
 
                 int sampleSize = 1;
                 if (origWidth > targetWidth || origHeight > targetWidth) {
@@ -352,7 +365,7 @@ public class BackgroundSyncWorker extends Worker {
             if (bitmap != null) {
                 int width = bitmap.getWidth();
                 int height = bitmap.getHeight();
-                int maxWidth = 240;
+                int maxWidth = 200;
                 if (width > maxWidth) {
                     int scaledHeight = Math.max(1, Math.round((float) height * maxWidth / width));
                     Bitmap scaled = Bitmap.createScaledBitmap(bitmap, maxWidth, scaledHeight, true);
@@ -363,7 +376,7 @@ public class BackgroundSyncWorker extends Worker {
                 }
 
                 ByteArrayOutputStream stream = new ByteArrayOutputStream();
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 65, stream);
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 60, stream);
                 byte[] byteArray = stream.toByteArray();
                 bitmap.recycle();
                 return "data:image/jpeg;base64," + Base64.encodeToString(byteArray, Base64.NO_WRAP);

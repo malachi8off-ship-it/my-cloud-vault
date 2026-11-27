@@ -8,7 +8,8 @@ export interface MediaItem {
   uploaded_at: number;
   is_chunked: number;
   total_chunks: number;
-  thumbnail_base64: string | null;
+  thumbnail_base64?: string | null;
+  has_thumbnail?: number | boolean;
   uploaded_by?: string;
   chunks?: MediaChunk[];
 }

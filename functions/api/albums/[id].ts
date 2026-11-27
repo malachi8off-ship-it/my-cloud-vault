@@ -16,10 +16,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
 
     const mediaList = await env.DB.prepare(`
-      SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, COALESCE(uploaded_by, 'Malachi') AS uploaded_by
+      SELECT id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks,
+        CASE WHEN thumbnail_base64 IS NOT NULL AND thumbnail_base64 != '' THEN 1 ELSE 0 END AS has_thumbnail,
+        COALESCE(uploaded_by, 'Malachi') AS uploaded_by
       FROM media
       WHERE album_id = ?
-      ORDER BY taken_at DESC
+      ORDER BY COALESCE(taken_at, uploaded_at) DESC, uploaded_at DESC
     `).bind(albumId).all<MediaRecord>();
 
     return jsonResponse({

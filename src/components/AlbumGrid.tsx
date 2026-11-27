@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FolderHeart, Plus, Images, X } from 'lucide-react';
+import { FolderHeart, Plus, Images, X, Sparkles, Loader2 } from 'lucide-react';
 import { Album } from '../types';
 
 interface AlbumGridProps {
@@ -7,17 +7,42 @@ interface AlbumGridProps {
   loading: boolean;
   onSelectAlbum: (album: Album) => void;
   onCreateAlbum: (name: string) => Promise<void>;
+  onOrganizeFolders?: () => Promise<{ organizedCount: number; albumsCreated: number } | void>;
 }
 
 export const AlbumGrid: React.FC<AlbumGridProps> = ({
   albums,
   loading,
   onSelectAlbum,
-  onCreateAlbum
+  onCreateAlbum,
+  onOrganizeFolders
 }) => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [albumName, setAlbumName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [organizing, setOrganizing] = useState(false);
+  const [organizeMessage, setOrganizeMessage] = useState<string | null>(null);
+
+  const handleOrganize = async () => {
+    if (!onOrganizeFolders || organizing) return;
+    setOrganizing(true);
+    setOrganizeMessage(null);
+    try {
+      const res = await onOrganizeFolders();
+      if (res) {
+        setOrganizeMessage(
+          res.organizedCount > 0
+            ? `Organized ${res.organizedCount} items into ${res.albumsCreated > 0 ? `${res.albumsCreated} new ` : ''}folder albums.`
+            : 'All items are already organized into albums.'
+        );
+        setTimeout(() => setOrganizeMessage(null), 5000);
+      }
+    } catch (err: any) {
+      setOrganizeMessage(err?.message || 'Failed to auto-organize folders.');
+    } finally {
+      setOrganizing(false);
+    }
+  };
 
   const handleCreate = async () => {
     if (!albumName.trim()) return;
@@ -33,20 +58,46 @@ export const AlbumGrid: React.FC<AlbumGridProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 pb-24">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Albums</h1>
           <p className="text-sm text-slate-400">Organize your camera roll into custom collections</p>
         </div>
 
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition-all"
-        >
-          <Plus className="h-4 w-4" />
-          <span>New Album</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {onOrganizeFolders && (
+            <button
+              onClick={handleOrganize}
+              disabled={organizing}
+              className="flex items-center gap-2 rounded-xl bg-vault-900 hover:bg-vault-800 border border-vault-700 active:scale-95 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-200 transition-all disabled:opacity-60"
+            >
+              {organizing ? (
+                <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+              ) : (
+                <Sparkles className="h-4 w-4 text-blue-400" />
+              )}
+              <span>{organizing ? 'Organizing...' : 'Auto-Organize Folders'}</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition-all"
+          >
+            <Plus className="h-4 w-4" />
+            <span>New Album</span>
+          </button>
+        </div>
       </div>
+
+      {organizeMessage && (
+        <div className="mb-5 rounded-xl bg-blue-600/15 border border-blue-500/30 px-4 py-2.5 text-xs sm:text-sm text-blue-200 flex items-center justify-between">
+          <span>{organizeMessage}</span>
+          <button onClick={() => setOrganizeMessage(null)} className="text-blue-400 hover:text-white ml-3">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {loading && albums.length === 0 ? (
         <div className="py-20 text-center text-slate-400">
