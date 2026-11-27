@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Play, Layers, Film, User } from 'lucide-react';
 import { MediaItem } from '../types';
+import { backfillThumbnail } from '../services/backfill';
 
 interface MediaCardProps {
   media: MediaItem;
@@ -28,6 +29,24 @@ export const MediaCard: React.FC<MediaCardProps> = ({
 }) => {
   const isVideo = media.mime_type.toLowerCase().startsWith('video/');
   const uploaderName = media.uploaded_by || 'Malachi';
+  const [thumb, setThumb] = useState<string | null>(media.thumbnail_base64 || null);
+
+  useEffect(() => {
+    if (media.thumbnail_base64) {
+      setThumb(media.thumbnail_base64);
+    } else {
+      // Lazy client-side backfill when card renders without a thumbnail
+      let mounted = true;
+      backfillThumbnail(media).then((b64) => {
+        if (mounted && b64) {
+          setThumb(b64);
+        }
+      });
+      return () => {
+        mounted = false;
+      };
+    }
+  }, [media.id, media.thumbnail_base64]);
 
   return (
     <div
@@ -39,9 +58,9 @@ export const MediaCard: React.FC<MediaCardProps> = ({
       }`}
     >
       {/* Thumbnail or Placeholder */}
-      {media.thumbnail_base64 ? (
+      {thumb ? (
         <img
-          src={media.thumbnail_base64}
+          src={thumb}
           alt={media.file_name}
           loading="lazy"
           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"

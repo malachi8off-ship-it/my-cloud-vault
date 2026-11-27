@@ -1,4 +1,4 @@
-// Browser Thumbnail Generator via HTML5 Canvas (WebP ~10-15 KB)
+// Browser Thumbnail Generator via HTML5 Canvas (JPEG / WebP downscaled to max 240px width)
 
 export interface ThumbnailResult {
   base64: string;
@@ -25,15 +25,14 @@ export async function generateThumbnail(file: File): Promise<ThumbnailResult> {
 }
 
 async function generateImageThumbnail(file: File): Promise<ThumbnailResult> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    const objectUrl = URL.createObjectURL(file);
+  const maxWidth = 240;
 
-    img.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-      const maxWidth = 320;
-      let width = img.width;
-      let height = img.height;
+  // Try modern createImageBitmap first for better performance and memory efficiency
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      let width = bitmap.width;
+      let height = bitmap.height;
 
       if (width > maxWidth) {
         height = Math.round((height * maxWidth) / width);
@@ -41,8 +40,44 @@ async function generateImageThumbnail(file: File): Promise<ThumbnailResult> {
       }
 
       const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
+
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        bitmap.close();
+
+        // image/jpeg at quality 0.65 as specified
+        let base64 = canvas.toDataURL('image/jpeg', 0.65);
+        if (!base64 || base64 === 'data:,') {
+          base64 = canvas.toDataURL('image/webp', 0.65);
+        }
+        return { base64, width, height };
+      }
+      bitmap.close();
+    } catch (e) {
+      // Fall back to Image element
+    }
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      let width = img.naturalWidth || img.width;
+      let height = img.naturalHeight || img.height;
+
+      if (width > maxWidth) {
+        height = Math.round((height * maxWidth) / width);
+        width = maxWidth;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
 
       const ctx = canvas.getContext('2d');
       if (!ctx) {
@@ -52,11 +87,9 @@ async function generateImageThumbnail(file: File): Promise<ThumbnailResult> {
 
       ctx.drawImage(img, 0, 0, width, height);
 
-      // WebP with 0.75 quality for ~10-15 KB size
-      let base64 = canvas.toDataURL('image/webp', 0.75);
-      if (!base64.startsWith('data:image/webp')) {
-        // Fallback to JPEG if browser doesn't support WebP canvas export
-        base64 = canvas.toDataURL('image/jpeg', 0.75);
+      let base64 = canvas.toDataURL('image/jpeg', 0.65);
+      if (!base64 || base64 === 'data:,') {
+        base64 = canvas.toDataURL('image/webp', 0.65);
       }
 
       resolve({ base64, width, height });
@@ -78,57 +111,106 @@ async function generateVideoThumbnail(file: File): Promise<ThumbnailResult> {
     video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
+    (video as any).crossOrigin = 'anonymous';
 
-    let seeked = false;
+    let resolved = false;
+    const maxWidth = 240;
 
-    video.onloadedmetadata = () => {
-      // Seek to 0.5s or 10% of video
-      const targetTime = Math.min(0.5, video.duration > 0 ? video.duration / 2 : 0);
-      video.currentTime = targetTime;
+    const cleanup = () => {
+      URL.revokeObjectURL(objectUrl);
+      video.removeAttribute('src');
+      video.load();
     };
 
+    const finish = (result: ThumbnailResult) => {
+      if (resolved) return;
+      resolved = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const captureFrame = () => {
+      try {
+        let width = video.videoWidth || 240;
+        let height = video.videoHeight || 160;
+
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish({ base64: '', width, height, duration: video.duration || 0 });
+          return;
+        }
+
+        ctx.drawImage(video, 0, 0, width, height);
+        let base64 = canvas.toDataURL('image/jpeg', 0.65);
+        if (!base64 || base64 === 'data:,') {
+          base64 = canvas.toDataURL('image/webp', 0.65);
+        }
+
+        finish({
+          base64,
+          width,
+          height,
+          duration: video.duration || 0
+        });
+      } catch (err) {
+        finish({ base64: '', width: 0, height: 0, duration: video.duration || 0 });
+      }
+    };
+
+    // Timeout fallback after 6s in case video hangs
+    const timeoutTimer = setTimeout(() => {
+      if (!resolved) {
+        captureFrame();
+      }
+    }, 6000);
+
+    let triedFallback = false;
+
     video.onseeked = () => {
-      if (seeked) return;
-      seeked = true;
+      clearTimeout(timeoutTimer);
+      captureFrame();
+    };
 
-      const maxWidth = 320;
-      let width = video.videoWidth || 320;
-      let height = video.videoHeight || 240;
-
-      if (width > maxWidth) {
-        height = Math.round((height * maxWidth) / width);
-        width = maxWidth;
+    video.onloadeddata = () => {
+      // Seek to 1.0s or fallback seek to 0.1s if 1.0s fails / duration is short
+      const duration = video.duration || 0;
+      let targetTime = 1.0;
+      if (duration > 0 && duration <= 1.0) {
+        targetTime = Math.max(0.05, duration * 0.25);
       }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        URL.revokeObjectURL(objectUrl);
-        resolve({ base64: '', width, height, duration: video.duration });
-        return;
+      try {
+        video.currentTime = targetTime;
+      } catch (e) {
+        if (!triedFallback) {
+          triedFallback = true;
+          try {
+            video.currentTime = 0.1;
+          } catch (_) {
+            captureFrame();
+          }
+        }
       }
-
-      ctx.drawImage(video, 0, 0, width, height);
-      let base64 = canvas.toDataURL('image/webp', 0.75);
-      if (!base64.startsWith('data:image/webp')) {
-        base64 = canvas.toDataURL('image/jpeg', 0.75);
-      }
-
-      URL.revokeObjectURL(objectUrl);
-      resolve({
-        base64,
-        width,
-        height,
-        duration: video.duration || 0
-      });
     };
 
     video.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      resolve({ base64: '', width: 0, height: 0 });
+      clearTimeout(timeoutTimer);
+      if (!triedFallback) {
+        triedFallback = true;
+        try {
+          video.currentTime = 0.1;
+          return;
+        } catch (_) {}
+      }
+      finish({ base64: '', width: 0, height: 0 });
     };
 
     video.src = objectUrl;

@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon, User, CheckSquare, Square } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Search, Calendar, SlidersHorizontal, Grid, X, Film, Image as ImageIcon, User, CheckSquare, Square, Loader2 } from 'lucide-react';
 import { MediaItem, UserProfile } from '../types';
 import { MediaCard } from './MediaCard';
 import { StorageStatsBar } from './StorageStatsBar';
@@ -22,6 +22,10 @@ interface TimelineGridProps {
   selectedMediaIds?: Set<string>;
   onToggleSelectMedia?: (id: string) => void;
   selectionMode?: boolean;
+  // Infinite scroll
+  hasMore?: boolean;
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
 }
 
 export const TimelineGrid: React.FC<TimelineGridProps> = ({
@@ -40,10 +44,39 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
   onDateChange,
   selectedMediaIds = new Set(),
   onToggleSelectMedia,
-  selectionMode = false
+  selectionMode = false,
+  hasMore = false,
+  onLoadMore,
+  loadingMore = false
 }) => {
   const [columns, setColumns] = useState<3 | 4 | 5>(3);
   const [showFilters, setShowFilters] = useState(false);
+  const observerTargetRef = useRef<HTMLDivElement>(null);
+
+  // IntersectionObserver for auto-infinite scroll
+  useEffect(() => {
+    if (!hasMore || loadingMore || !onLoadMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          onLoadMore();
+        }
+      },
+      { rootMargin: '400px' }
+    );
+
+    const currentTarget = observerTargetRef.current;
+    if (currentTarget) {
+      observer.observe(currentTarget);
+    }
+
+    return () => {
+      if (currentTarget) {
+        observer.unobserve(currentTarget);
+      }
+    };
+  }, [hasMore, loadingMore, onLoadMore]);
 
   // Group media by Month and Year: e.g. "November 2026", "October 2026"
   const groupedSections = useMemo(() => {
@@ -255,6 +288,16 @@ export const TimelineGrid: React.FC<TimelineGridProps> = ({
                 </div>
               </section>
             ))}
+
+            {/* Infinite Scroll Trigger & Loader */}
+            <div ref={observerTargetRef} className="py-6 flex justify-center items-center">
+              {loadingMore && (
+                <div className="flex items-center gap-2 text-xs text-slate-400 py-3">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                  <span>Loading more photos & videos...</span>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

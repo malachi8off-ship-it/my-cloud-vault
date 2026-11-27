@@ -18,6 +18,7 @@ import {
 import { MediaItem, Album } from '../types';
 import { ApiClient } from '../services/api';
 import { useTransfer } from '../hooks/useTransfer';
+import { backfillThumbnail } from '../services/backfill';
 
 interface LightboxProps {
   media: MediaItem | null;
@@ -57,6 +58,13 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
   useEffect(() => {
     setCurrentMedia(media);
+    if (media && !media.thumbnail_base64) {
+      backfillThumbnail(media).then((b64) => {
+        if (b64) {
+          setCurrentMedia(prev => prev && prev.id === media.id ? { ...prev, thumbnail_base64: b64 } : prev);
+        }
+      });
+    }
   }, [media]);
 
   const currentIndex = allMedia.findIndex(m => m.id === currentMedia?.id);

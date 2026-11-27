@@ -5,9 +5,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
+import android.util.Base64;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.work.Worker;
@@ -115,6 +119,7 @@ public class BackgroundSyncWorker extends Worker {
                 MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.MIME_TYPE,
                 MediaStore.MediaColumns.DATE_MODIFIED,
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? MediaStore.MediaColumns.DATE_TAKEN : MediaStore.MediaColumns.DATE_MODIFIED,
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? MediaStore.MediaColumns.RELATIVE_PATH : MediaStore.MediaColumns.DATA
         };
 
@@ -127,6 +132,9 @@ public class BackgroundSyncWorker extends Worker {
                 int sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE);
                 int mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE);
                 int dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED);
+                int takenCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                        : -1;
                 int pathCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                         ? cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
                         : cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA);
@@ -138,6 +146,13 @@ public class BackgroundSyncWorker extends Worker {
                     long fileSize = cursor.getLong(sizeCol);
                     String mimeType = cursor.getString(mimeCol);
                     long dateModified = cursor.getLong(dateCol) * 1000L;
+                    long takenAt = dateModified;
+                    if (takenCol != -1 && !cursor.isNull(takenCol)) {
+                        long val = cursor.getLong(takenCol);
+                        if (val > 0) {
+                            takenAt = val;
+                        }
+                    }
                     String path = cursor.getString(pathCol);
 
                     if (fileName == null || fileSize <= 0) continue;
@@ -154,7 +169,7 @@ public class BackgroundSyncWorker extends Worker {
                     if (!isWatched && !watchedFolders.isEmpty()) continue;
 
                     Uri contentUri = Uri.withAppendedPath(uri, String.valueOf(id));
-                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, dateModified, apiBaseUrl, authToken, uploadedBy);
+                    boolean synced = syncSingleMedia(context, contentUri, fileName, fileSize, mimeType, takenAt, apiBaseUrl, authToken, uploadedBy);
                     if (synced) {
                         processedCount++;
                     }
@@ -262,6 +277,11 @@ public class BackgroundSyncWorker extends Worker {
             completeBody.put("chunks", completedChunks);
             completeBody.put("uploaded_by", uploadedBy != null ? uploadedBy : "Malachi");
 
+            String thumbnailBase64 = generateNativeThumbnail(context, contentUri, mimeType);
+            if (thumbnailBase64 != null && !thumbnailBase64.isEmpty()) {
+                completeBody.put("thumbnail_base64", thumbnailBase64);
+            }
+
             Request completeReq = new Request.Builder()
                     .url(apiBaseUrl + "/api/media/complete")
                     .header("Authorization", "Bearer " + authToken)
@@ -281,6 +301,79 @@ public class BackgroundSyncWorker extends Worker {
             appendSyncLog(context, fileName, "failed", e.getMessage());
             return false;
         }
+    }
+
+    private String generateNativeThumbnail(Context context, Uri uri, String mimeType) {
+        Bitmap bitmap = null;
+        try {
+            if (mimeType != null && mimeType.startsWith("video/")) {
+                MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                retriever.setDataSource(context, uri);
+                bitmap = retriever.getFrameAtTime(1000000); // 1.0s in microseconds
+                if (bitmap == null) {
+                    bitmap = retriever.getFrameAtTime(100000); // 0.1s fallback
+                }
+                if (bitmap == null) {
+                    bitmap = retriever.getFrameAtTime();
+                }
+                retriever.release();
+            } else {
+                // Image thumbnail with inSampleSize downscale
+                BitmapFactory.Options boundsOptions = new BitmapFactory.Options();
+                boundsOptions.inJustDecodeBounds = true;
+                try (InputStream is = context.getContentResolver().openInputStream(uri)) {
+                    if (is != null) {
+                        BitmapFactory.decodeStream(is, null, boundsOptions);
+                    }
+                }
+
+                int origWidth = boundsOptions.outWidth;
+                int origHeight = boundsOptions.outHeight;
+                int targetWidth = 240;
+
+                int sampleSize = 1;
+                if (origWidth > targetWidth || origHeight > targetWidth) {
+                    int halfWidth = origWidth / 2;
+                    int halfHeight = origHeight / 2;
+                    while ((halfWidth / sampleSize) >= targetWidth || (halfHeight / sampleSize) >= targetWidth) {
+                        sampleSize *= 2;
+                    }
+                }
+
+                BitmapFactory.Options decodeOptions = new BitmapFactory.Options();
+                decodeOptions.inSampleSize = Math.max(1, sampleSize);
+                try (InputStream is = context.getContentResolver().openInputStream(uri)) {
+                    if (is != null) {
+                        bitmap = BitmapFactory.decodeStream(is, null, decodeOptions);
+                    }
+                }
+            }
+
+            if (bitmap != null) {
+                int width = bitmap.getWidth();
+                int height = bitmap.getHeight();
+                int maxWidth = 240;
+                if (width > maxWidth) {
+                    int scaledHeight = Math.max(1, Math.round((float) height * maxWidth / width));
+                    Bitmap scaled = Bitmap.createScaledBitmap(bitmap, maxWidth, scaledHeight, true);
+                    if (scaled != bitmap) {
+                        bitmap.recycle();
+                        bitmap = scaled;
+                    }
+                }
+
+                ByteArrayOutputStream stream = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 65, stream);
+                byte[] byteArray = stream.toByteArray();
+                bitmap.recycle();
+                return "data:image/jpeg;base64," + Base64.encodeToString(byteArray, Base64.NO_WRAP);
+            }
+        } catch (Exception ignored) {
+            if (bitmap != null) {
+                bitmap.recycle();
+            }
+        }
+        return null;
     }
 
     private void appendSyncLog(Context context, String fileName, String status, String error) {

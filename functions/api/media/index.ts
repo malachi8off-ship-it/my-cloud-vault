@@ -64,7 +64,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       }
     }
 
-    query += ' ORDER BY taken_at DESC LIMIT ? OFFSET ?';
+    query += ' ORDER BY COALESCE(taken_at, uploaded_at) DESC, uploaded_at DESC LIMIT ? OFFSET ?';
     params.push(limit, offset);
 
     const result = await env.DB.prepare(query).bind(...params).all<MediaRecord>();

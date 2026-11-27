@@ -43,6 +43,8 @@ function VaultApp() {
   const [albums, setAlbums] = useState<Album[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [loadingAlbums, setLoadingAlbums] = useState(false);
+  const [hasMoreMedia, setHasMoreMedia] = useState(false);
+  const [loadingMoreMedia, setLoadingMoreMedia] = useState(false);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -91,12 +93,14 @@ function VaultApp() {
       if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
       if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
       if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
-      params.set('limit', '200');
+      params.set('limit', '100');
+      params.set('offset', '0');
 
       const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
       if (res.ok) {
         const data = await res.json() as any;
         setMedia(data.items || []);
+        setHasMoreMedia(!!data.hasMore);
       } else {
         const errJson = await res.json().catch(() => ({}));
         console.error('Failed to load media:', res.status, errJson);
@@ -107,6 +111,38 @@ function VaultApp() {
       setLoadingMedia(false);
     }
   }, [isAuthenticated, searchQuery, mediaTypeFilter, uploaderFilter, startDate, endDate]);
+
+  // Load More Media (for infinite scroll)
+  const loadMoreMedia = useCallback(async () => {
+    if (!isAuthenticated || loadingMoreMedia || !hasMoreMedia) return;
+    setLoadingMoreMedia(true);
+    try {
+      const params = new URLSearchParams();
+      if (searchQuery) params.set('q', searchQuery);
+      if (mediaTypeFilter !== 'all') params.set('type', mediaTypeFilter);
+      if (uploaderFilter !== 'all') params.set('uploaded_by', uploaderFilter);
+      if (startDate) params.set('startDate', String(new Date(startDate).getTime()));
+      if (endDate) params.set('endDate', String(new Date(endDate).getTime() + 86400000));
+      params.set('limit', '100');
+      params.set('offset', String(media.length));
+
+      const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json() as any;
+        const newItems = data.items || [];
+        setMedia(prev => {
+          const existingIds = new Set(prev.map(item => item.id));
+          const uniqueNewItems = newItems.filter((item: MediaItem) => !existingIds.has(item.id));
+          return [...prev, ...uniqueNewItems];
+        });
+        setHasMoreMedia(!!data.hasMore);
+      }
+    } catch (err) {
+      console.error('Error loading more media:', err);
+    } finally {
+      setLoadingMoreMedia(false);
+    }
+  }, [isAuthenticated, loadingMoreMedia, hasMoreMedia, media.length, searchQuery, mediaTypeFilter, uploaderFilter, startDate, endDate]);
 
   // Load Albums
   const loadAlbums = useCallback(async () => {
@@ -272,6 +308,9 @@ function VaultApp() {
             selectedMediaIds={selectedManualIds}
             onToggleSelectMedia={handleToggleSelectMedia}
             selectionMode={selectionMode}
+            hasMore={hasMoreMedia}
+            onLoadMore={loadMoreMedia}
+            loadingMore={loadingMoreMedia}
           />
         )}
 

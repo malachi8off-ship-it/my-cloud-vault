@@ -1,5 +1,36 @@
 import { Env, MediaRecord } from '../../../utils/db';
-import { getCorsHeaders } from '../../../utils/cors';
+import { getCorsHeaders, handleOptions, jsonResponse } from '../../../utils/cors';
+
+export const onRequestOptions: PagesFunction<Env> = async (context) => {
+  return handleOptions(context.request);
+};
+
+export const onRequestPost: PagesFunction<Env> = async (context) => {
+  const { request, env, params } = context;
+  const corsHeaders = getCorsHeaders(request);
+  const mediaId = params.id as string;
+
+  try {
+    const body = await request.json().catch(() => ({})) as any;
+    const thumbnailBase64 = body.thumbnail_base64 || body.thumbnail;
+
+    if (!thumbnailBase64 || typeof thumbnailBase64 !== 'string' || !thumbnailBase64.startsWith('data:image/')) {
+      return jsonResponse({ error: 'Invalid or missing thumbnail_base64 data URI' }, 400, corsHeaders);
+    }
+
+    const res = await env.DB.prepare(
+      'UPDATE media SET thumbnail_base64 = ? WHERE id = ?'
+    ).bind(thumbnailBase64, mediaId).run();
+
+    if (res.meta.changes === 0) {
+      return jsonResponse({ error: 'Media not found' }, 404, corsHeaders);
+    }
+
+    return jsonResponse({ success: true, id: mediaId }, 200, corsHeaders);
+  } catch (err: any) {
+    return jsonResponse({ error: err.message || 'Error updating thumbnail' }, 500, corsHeaders);
+  }
+};
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const { request, env, params } = context;
