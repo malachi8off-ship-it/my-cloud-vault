@@ -1,256 +1,126 @@
-# CloudVault 🛡️☁️
+# CloudVault
 
-**CloudVault** is a modern, high-performance, dark-mode-first personal camera-roll backup and gallery system. It runs simultaneously as:
-1. **A live Progressive Web App (PWA)** hosted 100% for free on **Cloudflare Pages + Cloudflare Pages Functions + Cloudflare D1 (SQLite)**, accessible from any desktop or mobile browser.
-2. **A sideloadable Capacitor Android APK** built from the exact same React/Vite frontend that points to the live Cloudflare Pages API URL and runs true automatic background camera-roll sync via **Android WorkManager**.
+**Unlimited, uncompressed personal photo, video, and file cloud — powered by Telegram Bot API, Cloudflare Pages, Cloudflare D1, React PWA, and native Capacitor Android.**
 
-All media is stored **100% uncompressed and unlimited** using a standard Telegram Bot connected to a private multi-admin Telegram channel.
+CloudVault gives you a private Google Photos + Google Drive alternative with **zero storage fees**. Every file is automatically sliced into 19 MB chunks and stored as uncompressed documents in a private Telegram channel, while metadata, folder hierarchies, albums, and search indexes live in **Cloudflare D1 SQLite** behind **Cloudflare Pages Functions**.
 
 ---
 
-## 🌟 Key Features
+## Core Features
 
-- **Google Photos-like UI**: Dark-mode-first gallery with Month & Year timeline grouping, date range filters, filename search, and grid scaling.
-- **Dual Authentication**:
-  - Web Browsers: Signed 30-day HTTP-only, Secure session cookies.
-  - Capacitor Android APK: Signed Bearer token stored in `@capacitor/preferences` sent in `Authorization: Bearer <token>` to bypass WebView 3rd-party cookie restrictions.
-  - Zero Telegram credentials exposed to client.
-- **Parallel Resumable Upload Engine**:
-  - Files > 19 MB automatically sliced into `19 * 1024 * 1024` byte chunks using `file.slice()`.
-  - Configurable worker pool (1 to 4 parallel workers, default: 3) with ~1.5s staggered start.
-  - Automatic HTTP `429 Too Many Requests` (`retry_after`) exponential backoff avoiding Telegram rate limits.
-  - Chunk metadata cached in **IndexedDB** keyed by fingerprint (`name_size_lastModified`) for pause, resume, and offline recovery.
-- **Zero-RAM Disk Streaming & IDB Fallback Downloads**:
-  - Direct disk streaming via `window.showSaveFilePicker` (`FileSystemWritableFileStream`) so 5 GB+ files consume minimal RAM.
-  - IndexedDB chunk caching fallback for mobile WebViews / Safari.
-- **Android WorkManager Background Auto-Sync**:
-  - Scans `DCIM/Camera`, `Pictures/Screenshots`, and custom folders.
-  - Wi-Fi Only and Charging Only constraints.
-  - Deduplication before upload (`POST /api/media/check-duplicate`).
-  - Foreground notification during active uploads.
-- **Automated & One-Click Disaster Recovery**:
-  - One-click JSON backup export and restore.
-  - Automatic 7-day snapshot `#DB_BACKUP_YYYY_MM_DD` sent as a `.json` document directly into the Telegram channel.
-- **Expiring Public Share Links**:
-  - Generate unlisted links expiring in 1 Hour, 24 Hours, 7 Days, 30 Days, or Never.
-  - Dedicated public viewer (`/s/[token]`) with views counter and revocation management.
+- **Native Android Background Auto-Sync (`WorkManager`)**
+  - Continuously scans device `MediaStore` folders (`DCIM/Camera`, `Pictures/Screenshots`, WhatsApp, etc.) with Wi-Fi Only and Charging Only constraints.
+  - Silent ongoing Android progress notification (`cloudvault_transfers`) with a **Pause** action button, plus Pause / Resume / Stop controls in the app.
+  - Local `MediaStore` thumbnail & device-folder backfill tool to repair missing previews and tag existing uploads with their original phone folders.
+- **Google Drive–Style "Files" Explorer**
+  - Nested folders (`My Drive > Folder > Subfolder`), List/Grid views, search, and sorting by Name, Date Modified, or Size.
+  - **Bulk Hard-Drive Directory Upload:** Select entire multi-GB PC/external hard drive folders (`webkitdirectory`), pre-resolve the nested folder tree in one batch, skip already-uploaded `(folder_id, file_name, file_size)` files to resume cleanly after interruptions, slice lazily with `file.slice()`, and respect Telegram HTTP `429` `retry_after` rate limits.
+  - Instant metadata-only **Make a Copy**, **Rename**, **Move to Folder**, recursive **Move to Trash**, and **Expiring Public Share Links** for both individual files and entire folders.
+- **Instant HTTP `206` Byte-Range Video Streaming & Universal Previews**
+  - Scrubbable HTML5 `<video>` playback across multi-chunk videos directly in the lightbox—no full-file download required before watching.
+  - Inline previews for images, PDFs (`<iframe>`), and text/JSON/Markdown/CSV/code files, plus file-type badges (`PDF`, `ZIP`, `DOC`, `APK`, `XLS`) for binary archives.
+- **Family Profiles, Phone-Switch Restore & 30-Day Trash Bin**
+  - Netflix-style **"Who's Uploading?"** family profile switcher tagging every upload, album, and filter.
+  - **Selective Phone-Switch Restore Wizard:** Query the full D1 vault by uploader, album, media type, date range, or manual multi-select checkboxes and restore in memory-safe batches.
+  - **30-Day Soft-Delete Trash Bin:** Deleted gallery items, Drive files, and folders move to Trash with instant **Undo** toasts, per-item/bulk **Restore**, **Empty Trash**, and automatic 30-day expiry cleanup.
+  - **Automated 7-Day Disaster Recovery:** Periodically exports a full D1 JSON snapshot (`#DB_BACKUP_YYYY_MM_DD`) straight to your private Telegram channel, with one-click JSON export/import in Settings.
 
 ---
 
-## 🚀 Quick Start & Deployment Guide
+## Architecture Overview
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) v18+ or v20+ / v22+
-- A Cloudflare account ([free tier](https://dash.cloudflare.com/))
-- A Telegram Account ([Telegram](https://telegram.org/))
-
----
-
-### Step 1: Telegram Bot & Channel Setup
-
-1. Open Telegram and message [@BotFather](https://t.me/BotFather):
-   - Send `/newbot` and follow the prompts to create your bot.
-   - Copy the provided **HTTP API Token** (e.g. `7891234567:AAFn_your_bot_token_here`).
-2. Create a new **Private Channel** in Telegram (e.g., `My Vault Storage`).
-3. Add your bot as an **Administrator** to this channel with permissions to **Post Messages** and **Delete Messages**.
-4. Retrieve your **Channel Chat ID**:
-   - Forward any message from the channel to [@userinfobot](https://t.me/userinfobot) or [@JsonDumpBot](https://t.me/JsonDumpBot).
-   - The channel ID will be a negative number starting with `-100` (e.g. `-1002345678901`).
-
----
-
-### Step 2: Cloudflare D1 Database Setup
-
-1. Login to Cloudflare Wrangler CLI:
-   ```bash
-   npx wrangler login
-   ```
-
-2. Create the D1 Database:
-   ```bash
-   npx wrangler d1 create my_cloud_vault_db
-   ```
-   *Copy the `database_id` output from this command.*
-
-3. Update `wrangler.toml` with your `database_id`:
-   ```toml
-   name = "my-cloud-vault"
-   compatibility_date = "2024-11-01"
-   pages_build_output_dir = "dist"
-
-   [[d1_databases]]
-   binding = "DB"
-   database_name = "my_cloud_vault_db"
-   database_id = "PASTE_YOUR_DATABASE_ID_HERE"
-   ```
-
-4. Apply the SQLite database schema migration:
-   ```bash
-   # Apply locally for testing
-   npx wrangler d1 execute my_cloud_vault_db --local --file=./schema.sql
-
-   # Apply to production Cloudflare D1
-   npx wrangler d1 execute my_cloud_vault_db --remote --file=./schema.sql
-   ```
-
----
-
-### Step 3: Deploy to Cloudflare Pages
-
-1. Build the production web bundle:
-   ```bash
-   npm run build
-   ```
-
-2. Deploy the project to Cloudflare Pages:
-   ```bash
-   npx wrangler pages deploy dist --project-name=my-cloud-vault
-   ```
-
-3. Set your production environment secrets on Cloudflare Pages:
-   ```bash
-   # 1. Your private master PIN or password for unlocking the gallery
-   npx wrangler pages secret put APP_PASSWORD --project-name=my-cloud-vault
-
-   # 2. Your Telegram Bot Token from @BotFather
-   npx wrangler pages secret put TELEGRAM_BOT_TOKEN --project-name=my-cloud-vault
-
-   # 3. Your private Telegram Channel ID (e.g. -100...)
-   npx wrangler pages secret put TELEGRAM_CHAT_ID --project-name=my-cloud-vault
-   ```
-
-4. Bind your D1 database to Cloudflare Pages in the Cloudflare Dashboard:
-   - Go to **Workers & Pages** -> Select **my-cloud-vault** -> **Settings** -> **Functions**.
-   - Under **D1 database bindings**, click **Add binding**:
-     - Variable name: `DB`
-     - D1 database: `my_cloud_vault_db`
-   - Save and redeploy.
-
-Your live PWA is now accessible at `https://my-cloud-vault.pages.dev`!
-
----
-
-### Step 4: Compiling the Sideloadable Android APK
-
-The Capacitor Android APK is built directly from the exact same codebase and communicates with your deployed Cloudflare Pages backend.
-
-1. Create a `.env.production` file (or set environment variable) with your deployed Cloudflare Pages URL:
-   ```env
-   VITE_API_BASE_URL=https://my-cloud-vault.pages.dev
-   ```
-
-2. Build the web app with the API URL:
-   ```bash
-   npm run build
-   ```
-
-3. Sync the assets into the Android native wrapper:
-   ```bash
-   npx cap sync android
-   ```
-
-4. Compile the installable Android `.apk`:
-   - **Using Gradle CLI (Linux/macOS)**:
-     ```bash
-     cd android
-     ./gradlew assembleDebug
-     ```
-   - **Using Gradle CLI (Windows PowerShell)**:
-     ```powershell
-     cd android
-     .\gradlew.bat assembleDebug
-     ```
-   - **Using Android Studio**:
-     ```bash
-     npx cap open android
-     ```
-     Click **Build** -> **Build Bundle(s) / APK(s)** -> **Build APK(s)**.
-
-5. Sideload the APK onto your Android device:
-   - The compiled debug APK will be located at:
-     ```
-     android/app/build/outputs/apk/debug/app-debug.apk
-     ```
-   - Transfer to your phone via USB or adb:
-     ```bash
-     adb install android/app/build/outputs/apk/debug/app-debug.apk
-     ```
-
----
-
-## 📱 Using Android Background Auto-Sync
-
-1. Open CloudVault on your Android device and log in with your master PIN.
-2. Navigate to **Settings & Synchronization**.
-3. Under **Android WorkManager Background Auto-Sync**:
-   - Toggle **Enable Background Auto-Sync** to **ON**.
-   - Select your desired constraints:
-     - **Wi-Fi Only** (default: ON) - prevents mobile data usage.
-     - **Only While Charging** - runs sync when plugged in overnight.
-   - Choose your watched folders (`DCIM/Camera`, `Pictures/Screenshots`, etc.).
-   - Choose your target Album (e.g. `Camera Roll`).
-4. Android WorkManager will now periodically inspect your camera roll in the background, skip files that are already backed up, and upload new media in 19 MB chunks to Telegram!
-
----
-
-## 🗄️ Database Architecture (`schema.sql`)
-
-```sql
-albums (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    cover_thumbnail TEXT,
-    created_at INTEGER NOT NULL
-)
-
-media (
-    id TEXT PRIMARY KEY,
-    album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
-    file_name TEXT NOT NULL,
-    mime_type TEXT NOT NULL,
-    file_size INTEGER NOT NULL,
-    taken_at INTEGER NOT NULL,
-    uploaded_at INTEGER NOT NULL,
-    is_chunked INTEGER DEFAULT 0,
-    total_chunks INTEGER DEFAULT 1,
-    thumbnail_base64 TEXT
-)
-
-media_chunks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    media_id TEXT REFERENCES media(id) ON DELETE CASCADE,
-    chunk_index INTEGER NOT NULL,
-    telegram_file_id TEXT NOT NULL,
-    telegram_message_id INTEGER NOT NULL,
-    chunk_size INTEGER NOT NULL
-)
-
-share_links (
-    token TEXT PRIMARY KEY,
-    media_id TEXT REFERENCES media(id) ON DELETE CASCADE,
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER,
-    views_count INTEGER DEFAULT 0
-)
-
-app_settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-)
+```text
+┌──────────────────────────────┐       HTTPS (Cookie / Bearer Token)       ┌──────────────────────────────────┐
+│  React 18 + Tailwind PWA     │ ────────────────────────────────────────▶ │  Cloudflare Pages Functions      │
+│  & Capacitor 7 Android App   │                                           │  (Auth, Range Stream, Drive API) │
+│  (WorkManager + 19MB Chunks) │ ◀──────────────────────────────────────── │                                  │
+└──────────────────────────────┘       HTTP 206 Streams & JSON             └────────────────┬─────────────────┘
+                                                                                            │
+                                                        ┌───────────────────────────────────┴───────────────────────────────────┐
+                                                        ▼                                                                       ▼
+                                       ┌─────────────────────────────────┐                                     ┌─────────────────────────────────┐
+                                       │  Cloudflare D1 (SQLite)         │                                     │  Telegram Bot API               │
+                                       │  - media, media_chunks, albums  │                                     │  - Private Channel Storage      │
+                                       │  - drive_folders, shares, trash │                                     │  - Uncompressed 19 MB Chunks    │
+                                       └─────────────────────────────────┘                                     └─────────────────────────────────┘
 ```
 
 ---
 
-## 🛡️ Disaster Recovery & Telegram Backup
+## 5-Step Self-Hosting Guide
 
-- **One-Click Export**: Download a full JSON snapshot of your entire database index from **Settings** -> **Disaster-Recovery**.
-- **One-Click Restore**: Upload an exported `.json` file to rebuild or restore your D1 database.
-- **Automated Telegram Snapshots**:
-  - The backend automatically checks on batch uploads; if more than 7 days have passed since the last snapshot, it generates `#DB_BACKUP_YYYY_MM_DD.json` and posts it directly to your Telegram channel.
-  - You can also trigger an immediate snapshot anytime by clicking **Send to Channel** in Settings.
+### Prerequisites
+- [Node.js](https://nodejs.org/) v20 or v22+
+- A [Cloudflare](https://dash.cloudflare.com/) account (free tier)
+- A [Telegram](https://telegram.org/) account
+
+### Step 1: Create a Telegram Bot & Private Channel
+1. Message [@BotFather](https://t.me/BotFather) on Telegram, run `/newbot`, and copy your **Bot Token** (`TELEGRAM_BOT_TOKEN`).
+2. Create a new **Private Channel** in Telegram (e.g., `CloudVault Storage`).
+3. Add your bot as an **Administrator** of the channel with permission to **Post Messages** and **Delete Messages**.
+4. Forward any message from the channel to [@userinfobot](https://t.me/userinfobot) or [@JsonDumpBot](https://t.me/JsonDumpBot) to get your **Channel Chat ID** (a negative number starting with `-100`, e.g., `-1001234567890`).
+
+### Step 2: Fork/Clone & Create Your Cloudflare D1 Database
+```bash
+git clone https://github.com/your-username/my-cloud-vault.git
+cd my-cloud-vault
+npm install
+
+# Authenticate Wrangler with Cloudflare
+npx wrangler login
+
+# Create the D1 database and copy the returned database_id into wrangler.toml
+npx wrangler d1 create my-cloud-vault-db
+
+# Apply the database schema to production D1
+npx wrangler d1 execute my-cloud-vault-db --remote --file=schema.sql
+```
+
+### Step 3: Deploy to Cloudflare Pages & Set Secrets
+1. Build and deploy the web app to Cloudflare Pages (or connect your forked GitHub repository in the Cloudflare Pages dashboard with build command `npm run build` and output directory `dist`):
+   ```bash
+   npm run build
+   npx wrangler pages deploy dist
+   ```
+2. In the **Cloudflare Dashboard -> Pages -> Your Project -> Settings**:
+   - **Functions -> D1 database bindings:** Bind `DB` to `my-cloud-vault-db`.
+   - **Environment variables (Production & Preview):** Set the following **encrypted secrets**:
+     - `TELEGRAM_BOT_TOKEN`: Your bot token from Step 1
+     - `TELEGRAM_CHAT_ID`: Your `-100...` private channel ID
+     - `APP_PASSWORD`: Your shared vault password
+
+### Step 4: Build the Android APK (Locally or via GitHub Actions)
+- **Option A — Local Build:**
+  ```bash
+  # Point the native APK to your deployed Cloudflare Pages URL
+  VITE_API_BASE_URL=https://your-app.pages.dev npm run build
+  npx cap sync android
+  cd android
+  ./gradlew assembleDebug
+  ```
+  Your installable APK will be generated at `android/app/build/outputs/apk/debug/app-debug.apk`.
+- **Option B — GitHub Actions:**
+  Push to `main` or push a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) to automatically build the APK and attach `CloudVault-Android-debug.apk` to your GitHub **Releases** page. *(Tip: Set `VITE_API_BASE_URL` in your `.env.production` or workflow env before building.)*
+
+### Step 5: Initial Backup & Restore Workflow
+1. Open your deployed CloudVault URL, sign in with `APP_PASSWORD`, and choose your family profile.
+2. Open **Settings & Sync -> Disaster Recovery Backups** to verify your first JSON snapshot exports cleanly to your Telegram channel (CloudVault also runs an automatic 7-day snapshot on new uploads).
+3. On Android, grant the first-launch media & notification permissions, toggle **Auto-Sync**, and select your watched device folders.
 
 ---
 
-## 📄 License
+## Screenshots
 
-MIT License. Built for personal, private, and unlimited media backup.
+| Gallery Timeline | Drive Files Explorer |
+| :---: | :---: |
+| ![Gallery Timeline](docs/screenshots/gallery-timeline.png) | ![Drive Files Explorer](docs/screenshots/drive-files.png) |
+
+| Video Streaming Lightbox | Android Transfers & Background Sync |
+| :---: | :---: |
+| ![Video Streaming Lightbox](docs/screenshots/video-streaming.png) | ![Android Transfers & Sync](docs/screenshots/transfers-sync.png) |
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

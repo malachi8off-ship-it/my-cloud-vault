@@ -4,8 +4,9 @@ import { ProfileService } from './profile';
 
 const TOKEN_KEY = 'cloudvault_auth_token';
 
-// Fallback to https://my-cloud-vault.pages.dev when running natively inside Capacitor if env is not provided
-const RAW_API_URL = import.meta.env.VITE_API_BASE_URL || (Capacitor.isNativePlatform() ? 'https://my-cloud-vault.pages.dev' : '');
+// Use VITE_API_BASE_URL when configured (required for native Capacitor APK builds);
+// otherwise default to relative /api/* paths for same-origin Cloudflare Pages web deployments.
+const RAW_API_URL = import.meta.env.VITE_API_BASE_URL || '';
 export const API_BASE_URL = RAW_API_URL.replace(/\/$/, '');
 
 export class ApiClient {

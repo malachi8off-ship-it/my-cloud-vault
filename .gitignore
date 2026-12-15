@@ -32,7 +32,14 @@ android/app/src/main/assets/public
 *.sln
 *.sw?
 
-# Environment
+# Environment & Secrets
+.dev.vars
 .env
+.env.local
 .env.production.local
 .env.development.local
+
+# Android Signing & Local SDK Config
+*.keystore
+*.jks
+local.properties
