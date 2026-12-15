@@ -16,7 +16,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         COUNT(m.id) as media_count,
         MAX(m.taken_at) as latest_media_time
       FROM albums a
-      LEFT JOIN media m ON a.id = m.album_id
+      LEFT JOIN media m ON a.id = m.album_id AND m.deleted_at IS NULL
       GROUP BY a.id
       ORDER BY a.created_at DESC
     `).all();

@@ -45,7 +45,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     // Folder Share
     if (share.folder_id) {
       const rootFolder = await env.DB.prepare(
-        'SELECT id, name, parent_id, created_at, updated_at FROM drive_folders WHERE id = ?'
+        'SELECT id, name, parent_id, created_at, updated_at FROM drive_folders WHERE id = ? AND deleted_at IS NULL'
       ).bind(share.folder_id).first<DriveFolderRecord>();
 
       if (!rootFolder) {
@@ -77,13 +77,13 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       }
 
       const subfolders = await env.DB.prepare(
-        'SELECT id, name, parent_id, created_at, updated_at FROM drive_folders WHERE parent_id = ? ORDER BY name COLLATE NOCASE ASC'
+        'SELECT id, name, parent_id, created_at, updated_at FROM drive_folders WHERE parent_id = ? AND deleted_at IS NULL ORDER BY name COLLATE NOCASE ASC'
       ).bind(activeFolderId).all<DriveFolderRecord>();
 
       const files = await env.DB.prepare(`
         SELECT id, folder_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, is_document
         FROM media
-        WHERE folder_id = ? AND COALESCE(in_drive, 0) = 1
+        WHERE folder_id = ? AND COALESCE(in_drive, 0) = 1 AND deleted_at IS NULL
         ORDER BY file_name COLLATE NOCASE ASC
       `).bind(activeFolderId).all<MediaRecord>();
 
@@ -104,7 +104,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     if (share.media_id) {
       const media = await env.DB.prepare(`
         SELECT id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, is_document
-        FROM media WHERE id = ?
+        FROM media WHERE id = ? AND deleted_at IS NULL
       `).bind(share.media_id).first<MediaRecord>();
 
       if (!media) {

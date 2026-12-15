@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS media (
     total_chunks INTEGER DEFAULT 1,
     thumbnail_base64 TEXT,
     uploaded_by TEXT DEFAULT 'Malachi',
+    deleted_at TEXT NULL,
+    deleted_by TEXT NULL,
     FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE SET NULL
 );
 
@@ -35,9 +37,12 @@ CREATE TABLE IF NOT EXISTS drive_folders (
     parent_id TEXT NULL,
     created_by TEXT,
     created_at TEXT,
-    updated_at TEXT
+    updated_at TEXT,
+    deleted_at TEXT NULL,
+    deleted_by TEXT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_drive_folders_parent ON drive_folders(parent_id);
+CREATE INDEX IF NOT EXISTS idx_drive_folders_deleted_at ON drive_folders(deleted_at);
 
 -- 3. Media Chunks (19MB chunks stored as documents in Telegram channel)
 CREATE TABLE IF NOT EXISTS media_chunks (
@@ -85,6 +90,7 @@ CREATE INDEX IF NOT EXISTS idx_media_uploaded_at ON media(uploaded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_sort ON media(COALESCE(taken_at, uploaded_at) DESC, uploaded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_media_file_name_size ON media(file_name, file_size);
 CREATE INDEX IF NOT EXISTS idx_media_folder_name_size ON media(folder_id, file_name, file_size);
+CREATE INDEX IF NOT EXISTS idx_media_deleted_at ON media(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_media_chunks_media_id ON media_chunks(media_id);
 CREATE INDEX IF NOT EXISTS idx_media_chunks_unique ON media_chunks(media_id, chunk_index);
 CREATE INDEX IF NOT EXISTS idx_share_links_media_id ON share_links(media_id);

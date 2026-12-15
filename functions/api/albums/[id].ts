@@ -20,7 +20,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         CASE WHEN thumbnail_base64 IS NOT NULL AND thumbnail_base64 != '' THEN 1 ELSE 0 END AS has_thumbnail,
         COALESCE(uploaded_by, 'Malachi') AS uploaded_by
       FROM media
-      WHERE album_id = ?
+      WHERE album_id = ? AND deleted_at IS NULL
       ORDER BY COALESCE(taken_at, uploaded_at) DESC, uploaded_at DESC
     `).bind(albumId).all<MediaRecord>();
 

@@ -19,8 +19,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         (thumbnail_base64 IS NULL OR thumbnail_base64 = '') AS needs_thumbnail,
         (album_id IS NULL OR album_id = '') AS needs_album
       FROM media
-      WHERE (thumbnail_base64 IS NULL OR thumbnail_base64 = '')
-         OR (album_id IS NULL OR album_id = '')
+      WHERE deleted_at IS NULL
+        AND ((thumbnail_base64 IS NULL OR thumbnail_base64 = '')
+         OR (album_id IS NULL OR album_id = ''))
       ORDER BY uploaded_at DESC
       LIMIT 1000
     `;

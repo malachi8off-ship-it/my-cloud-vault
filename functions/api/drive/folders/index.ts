@@ -12,7 +12,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   try {
     await ensureDriveSchema(env.DB);
     const result = await env.DB.prepare(
-      'SELECT id, name, parent_id, created_by, created_at, updated_at FROM drive_folders ORDER BY name COLLATE NOCASE ASC'
+      'SELECT id, name, parent_id, created_by, created_at, updated_at FROM drive_folders WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE ASC'
     ).all<DriveFolderRecord>();
 
     return jsonResponse({ folders: result.results || [] }, 200, corsHeaders);
@@ -49,10 +49,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // Check if folder with same name already exists under this parent
     const existing = parentId
       ? await env.DB.prepare(
-          'SELECT id, name, parent_id, created_by, created_at, updated_at FROM drive_folders WHERE parent_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1'
+          'SELECT id, name, parent_id, created_by, created_at, updated_at FROM drive_folders WHERE parent_id = ? AND deleted_at IS NULL AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1'
         ).bind(parentId, name).first<DriveFolderRecord>()
       : await env.DB.prepare(
-          'SELECT id, name, parent_id, created_by, created_at, updated_at FROM drive_folders WHERE parent_id IS NULL AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1'
+          'SELECT id, name, parent_id, created_by, created_at, updated_at FROM drive_folders WHERE parent_id IS NULL AND deleted_at IS NULL AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1'
         ).bind(name).first<DriveFolderRecord>();
 
     if (existing) {

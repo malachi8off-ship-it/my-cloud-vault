@@ -23,6 +23,8 @@ export interface MediaRecord {
   total_chunks: number;
   thumbnail_base64: string | null;
   uploaded_by?: string;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
 }
 
 export interface DriveFolderRecord {
@@ -32,6 +34,8 @@ export interface DriveFolderRecord {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
 }
 
 export interface MediaChunkRecord {
@@ -86,6 +90,10 @@ export async function ensureDriveSchema(db: D1Database): Promise<void> {
       'ALTER TABLE media ADD COLUMN folder_id TEXT NULL',
       'ALTER TABLE media ADD COLUMN in_drive INTEGER DEFAULT 0',
       'ALTER TABLE media ADD COLUMN is_document INTEGER DEFAULT 0',
+      'ALTER TABLE media ADD COLUMN deleted_at TEXT NULL',
+      'ALTER TABLE media ADD COLUMN deleted_by TEXT NULL',
+      'ALTER TABLE drive_folders ADD COLUMN deleted_at TEXT NULL',
+      'ALTER TABLE drive_folders ADD COLUMN deleted_by TEXT NULL',
       'ALTER TABLE share_links ADD COLUMN folder_id TEXT NULL'
     ];
 
@@ -99,6 +107,12 @@ export async function ensureDriveSchema(db: D1Database): Promise<void> {
 
     await db.prepare(
       'CREATE INDEX IF NOT EXISTS idx_media_folder_name_size ON media(folder_id, file_name, file_size)'
+    ).run();
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_media_deleted_at ON media(deleted_at)'
+    ).run();
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_drive_folders_deleted_at ON drive_folders(deleted_at)'
     ).run();
 
     await db.prepare(`
@@ -121,6 +135,65 @@ export async function ensureDriveSchema(db: D1Database): Promise<void> {
     driveSchemaEnsured = true;
   } catch (err) {
     console.warn('ensureDriveSchema warning:', err);
+  }
+}
+
+/**
+ * Opportunistically purge Trash items older than 30 days (at most once every 6 hours).
+ */
+export async function purgeExpiredTrash(env: Env): Promise<void> {
+  if (!env.DB) return;
+
+  try {
+    await ensureDriveSchema(env.DB);
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+    const now = Date.now();
+
+    const setting = await env.DB.prepare(
+      "SELECT value FROM app_settings WHERE key = 'last_trash_purge_at'"
+    ).first<{ value: string }>();
+
+    const lastPurge = setting ? parseInt(setting.value, 10) : 0;
+    if (!isNaN(lastPurge) && now - lastPurge < SIX_HOURS_MS) {
+      return;
+    }
+
+    await env.DB.prepare(
+      "INSERT INTO app_settings (key, value) VALUES ('last_trash_purge_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).bind(String(now)).run();
+
+    // Find expired media items
+    const expiredMedia = await env.DB.prepare(
+      "SELECT id FROM media WHERE deleted_at IS NOT NULL AND deleted_at <= datetime('now', '-30 days') LIMIT 200"
+    ).all<{ id: string }>();
+
+    const mediaIds = (expiredMedia.results || []).map((r) => r.id);
+    if (mediaIds.length > 0) {
+      if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+        const ph = mediaIds.map(() => '?').join(',');
+        const chunkRows = await env.DB.prepare(
+          `SELECT telegram_message_id FROM media_chunks WHERE media_id IN (${ph})`
+        ).bind(...mediaIds).all<{ telegram_message_id: number }>();
+
+        const tg = new TelegramService(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
+        const msgIds = (chunkRows.results || []).map((c) => c.telegram_message_id).filter(Boolean);
+        await Promise.allSettled(msgIds.slice(0, 50).map((id) => tg.deleteMessage(id)));
+      }
+
+      for (let i = 0; i < mediaIds.length; i += 50) {
+        const slice = mediaIds.slice(i, i + 50);
+        const ph = slice.map(() => '?').join(',');
+        await env.DB.prepare(`DELETE FROM media_chunks WHERE media_id IN (${ph})`).bind(...slice).run();
+        await env.DB.prepare(`DELETE FROM media WHERE id IN (${ph})`).bind(...slice).run();
+      }
+    }
+
+    // Delete expired trashed folders
+    await env.DB.prepare(
+      "DELETE FROM drive_folders WHERE deleted_at IS NOT NULL AND deleted_at <= datetime('now', '-30 days')"
+    ).run();
+  } catch (err) {
+    console.warn('purgeExpiredTrash warning:', err);
   }
 }
 

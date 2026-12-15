@@ -1,4 +1,4 @@
-import { Env } from '../utils/db';
+import { Env, ensureDriveSchema } from '../utils/db';
 import { getCorsHeaders, handleOptions, jsonResponse } from '../utils/cors';
 
 export const onRequestOptions: PagesFunction<Env> = async (context) => {
@@ -27,6 +27,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const corsHeaders = getCorsHeaders(request);
 
   try {
+    await ensureDriveSchema(env.DB);
     const row = await env.DB.prepare(`
       SELECT
         COALESCE(SUM(file_size), 0) AS totalBytes,
@@ -37,6 +38,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         COUNT(CASE WHEN mime_type LIKE 'video/%' THEN 1 END) AS videoCount,
         COALESCE(SUM(total_chunks), 0) AS totalChunks
       FROM media
+      WHERE deleted_at IS NULL
     `).first<{
       totalBytes: number;
       totalFiles: number;
@@ -53,6 +55,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         COALESCE(SUM(file_size), 0) AS totalBytes,
         COUNT(*) AS totalFiles
       FROM media
+      WHERE deleted_at IS NULL
       GROUP BY COALESCE(NULLIF(TRIM(uploaded_by), ''), 'Malachi')
       ORDER BY totalBytes DESC
     `).all<{

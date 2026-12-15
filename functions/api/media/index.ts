@@ -23,7 +23,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     const offset = parseInt(url.searchParams.get('offset') || '0', 10);
     const countOnly = url.searchParams.get('count_only') === 'true' || url.searchParams.get('summary_only') === 'true';
 
-    let whereClause = ' WHERE COALESCE(is_document, 0) = 0';
+    let whereClause = ' WHERE COALESCE(is_document, 0) = 0 AND deleted_at IS NULL';
     const params: any[] = [];
 
     if (q) {

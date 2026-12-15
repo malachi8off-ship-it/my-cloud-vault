@@ -31,7 +31,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
     // Load all existing folders once to resolve prefixes in memory with minimal D1 round-trips
     const allExisting = await env.DB.prepare(
-      'SELECT id, name, parent_id FROM drive_folders'
+      'SELECT id, name, parent_id FROM drive_folders WHERE deleted_at IS NULL'
     ).all<Pick<DriveFolderRecord, 'id' | 'name' | 'parent_id'>>();
 
     // Key: `${parentId || 'root'}::${name.toLowerCase()}` -> id

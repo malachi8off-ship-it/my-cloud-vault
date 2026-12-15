@@ -1,5 +1,4 @@
 import { Env, DriveFolderRecord, ensureDriveSchema } from '../../../utils/db';
-import { TelegramService } from '../../../utils/telegram';
 import { getCorsHeaders, handleOptions, jsonResponse } from '../../../utils/cors';
 
 export const onRequestOptions: PagesFunction<Env> = async (context) => {
@@ -86,15 +85,17 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   try {
     await ensureDriveSchema(env.DB);
     const rootFolder = await env.DB.prepare(
-      'SELECT id FROM drive_folders WHERE id = ?'
+      'SELECT id FROM drive_folders WHERE id = ? AND deleted_at IS NULL'
     ).bind(folderId).first<{ id: string }>();
 
     if (!rootFolder) {
       return jsonResponse({ error: 'Folder not found' }, 404, corsHeaders);
     }
 
-    // Collect all descendant folder IDs via BFS
-    const allFolders = await env.DB.prepare('SELECT id, parent_id FROM drive_folders').all<{ id: string; parent_id: string | null }>();
+    // Collect all active descendant folder IDs via BFS
+    const allFolders = await env.DB.prepare(
+      'SELECT id, parent_id FROM drive_folders WHERE deleted_at IS NULL'
+    ).all<{ id: string; parent_id: string | null }>();
     const childrenMap = new Map<string, string[]>();
     for (const f of allFolders.results || []) {
       if (f.parent_id) {
@@ -104,7 +105,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
       }
     }
 
-    const folderIdsToDelete: string[] = [];
+    const folderIdsToTrash: string[] = [];
     const queue: string[] = [folderId];
     const seen = new Set<string>();
 
@@ -112,58 +113,37 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
       const curr = queue.shift()!;
       if (seen.has(curr)) continue;
       seen.add(curr);
-      folderIdsToDelete.push(curr);
+      folderIdsToTrash.push(curr);
       const kids = childrenMap.get(curr) || [];
       for (const kid of kids) {
         queue.push(kid);
       }
     }
 
-    // Find all media items in those folders and clean up Telegram messages in background
-    const placeholders = folderIdsToDelete.map(() => '?').join(',');
-    const mediaRows = await env.DB.prepare(
-      `SELECT id FROM media WHERE folder_id IN (${placeholders})`
-    ).bind(...folderIdsToDelete).all<{ id: string }>();
+    const deletedBy = (request.headers.get('X-Uploaded-By') || 'Malachi').trim();
+    const nowRow = await env.DB.prepare("SELECT datetime('now') AS ts").first<{ ts: string }>();
+    const deletedAt = nowRow?.ts || new Date().toISOString().replace('T', ' ').slice(0, 19);
 
-    const mediaIds = (mediaRows.results || []).map((m) => m.id);
-
-    if (mediaIds.length > 0 && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
-      const mPlaceholders = mediaIds.map(() => '?').join(',');
-      const chunkRows = await env.DB.prepare(
-        `SELECT telegram_message_id FROM media_chunks WHERE media_id IN (${mPlaceholders})`
-      ).bind(...mediaIds).all<{ telegram_message_id: number }>();
-
-      const msgIds = (chunkRows.results || []).map((c) => c.telegram_message_id).filter(Boolean);
-      if (msgIds.length > 0) {
-        const tg = new TelegramService(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
-        context.waitUntil(
-          Promise.allSettled(msgIds.slice(0, 50).map((msgId) => tg.deleteMessage(msgId)))
-        );
-      }
-    }
-
-    // Delete chunks, media, and folders from D1
-    if (mediaIds.length > 0) {
-      for (let i = 0; i < mediaIds.length; i += 50) {
-        const slice = mediaIds.slice(i, i + 50);
-        const ph = slice.map(() => '?').join(',');
-        await env.DB.prepare(`DELETE FROM media_chunks WHERE media_id IN (${ph})`).bind(...slice).run();
-        await env.DB.prepare(`DELETE FROM media WHERE id IN (${ph})`).bind(...slice).run();
-      }
-    }
-
-    for (let i = 0; i < folderIdsToDelete.length; i += 50) {
-      const slice = folderIdsToDelete.slice(i, i + 50);
+    // Soft-delete all collected folders and their active files with the same deleted_at timestamp
+    for (let i = 0; i < folderIdsToTrash.length; i += 50) {
+      const slice = folderIdsToTrash.slice(i, i + 50);
       const ph = slice.map(() => '?').join(',');
-      await env.DB.prepare(`DELETE FROM drive_folders WHERE id IN (${ph})`).bind(...slice).run();
+      await env.DB.prepare(
+        `UPDATE media SET deleted_at = ?, deleted_by = ? WHERE folder_id IN (${ph}) AND deleted_at IS NULL`
+      ).bind(deletedAt, deletedBy, ...slice).run();
+
+      await env.DB.prepare(
+        `UPDATE drive_folders SET deleted_at = ?, deleted_by = ? WHERE id IN (${ph}) AND deleted_at IS NULL`
+      ).bind(deletedAt, deletedBy, ...slice).run();
     }
 
     return jsonResponse({
       success: true,
-      deletedFolders: folderIdsToDelete.length,
-      deletedFiles: mediaIds.length
+      softDeleted: true,
+      id: folderId,
+      trashedFolders: folderIdsToTrash.length
     }, 200, corsHeaders);
   } catch (err: any) {
-    return jsonResponse({ error: err.message || 'Failed to delete folder' }, 500, corsHeaders);
+    return jsonResponse({ error: err.message || 'Failed to move folder to Trash' }, 500, corsHeaders);
   }
 };

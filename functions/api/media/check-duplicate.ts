@@ -29,16 +29,16 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
       if (normalizedFolderId === null) {
         existing = await env.DB.prepare(
-          'SELECT id, file_name, file_size, taken_at, uploaded_at, folder_id FROM media WHERE folder_id IS NULL AND COALESCE(in_drive, 0) = 1 AND file_name = ? AND file_size = ? LIMIT 1'
+          'SELECT id, file_name, file_size, taken_at, uploaded_at, folder_id FROM media WHERE folder_id IS NULL AND COALESCE(in_drive, 0) = 1 AND deleted_at IS NULL AND file_name = ? AND file_size = ? LIMIT 1'
         ).bind(fileName, fileSize).first<MediaRecord>();
       } else {
         existing = await env.DB.prepare(
-          'SELECT id, file_name, file_size, taken_at, uploaded_at, folder_id FROM media WHERE folder_id = ? AND file_name = ? AND file_size = ? LIMIT 1'
+          'SELECT id, file_name, file_size, taken_at, uploaded_at, folder_id FROM media WHERE folder_id = ? AND deleted_at IS NULL AND file_name = ? AND file_size = ? LIMIT 1'
         ).bind(normalizedFolderId, fileName, fileSize).first<MediaRecord>();
       }
     } else {
       existing = await env.DB.prepare(
-        'SELECT id, file_name, file_size, taken_at, uploaded_at FROM media WHERE file_name = ? AND file_size = ? LIMIT 1'
+        'SELECT id, file_name, file_size, taken_at, uploaded_at FROM media WHERE deleted_at IS NULL AND file_name = ? AND file_size = ? LIMIT 1'
       ).bind(fileName, fileSize).first<MediaRecord>();
     }
 

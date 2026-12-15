@@ -1,5 +1,4 @@
 import { Env, MediaRecord, ensureDriveSchema } from '../../../utils/db';
-import { TelegramService } from '../../../utils/telegram';
 import { getCorsHeaders, handleOptions, jsonResponse } from '../../../utils/cors';
 
 export const onRequestOptions: PagesFunction<Env> = async (context) => {
@@ -63,28 +62,18 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
 
   try {
     await ensureDriveSchema(env.DB);
-    const existing = await env.DB.prepare('SELECT id FROM media WHERE id = ?').bind(fileId).first();
+    const existing = await env.DB.prepare('SELECT id FROM media WHERE id = ? AND deleted_at IS NULL').bind(fileId).first();
     if (!existing) {
       return jsonResponse({ error: 'File not found' }, 404, corsHeaders);
     }
 
-    if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
-      const chunks = await env.DB.prepare(
-        'SELECT telegram_message_id FROM media_chunks WHERE media_id = ?'
-      ).bind(fileId).all<{ telegram_message_id: number }>();
+    const deletedBy = (request.headers.get('X-Uploaded-By') || 'Malachi').trim();
+    await env.DB.prepare(
+      "UPDATE media SET deleted_at = datetime('now'), deleted_by = ? WHERE id = ?"
+    ).bind(deletedBy, fileId).run();
 
-      const tg = new TelegramService(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
-      const msgIds = (chunks.results || []).map((c) => c.telegram_message_id).filter(Boolean);
-      if (msgIds.length > 0) {
-        context.waitUntil(Promise.allSettled(msgIds.map((m) => tg.deleteMessage(m))));
-      }
-    }
-
-    await env.DB.prepare('DELETE FROM media_chunks WHERE media_id = ?').bind(fileId).run();
-    await env.DB.prepare('DELETE FROM media WHERE id = ?').bind(fileId).run();
-
-    return jsonResponse({ success: true }, 200, corsHeaders);
+    return jsonResponse({ success: true, softDeleted: true, id: fileId }, 200, corsHeaders);
   } catch (err: any) {
-    return jsonResponse({ error: err.message || 'Failed to delete file' }, 500, corsHeaders);
+    return jsonResponse({ error: err.message || 'Failed to move file to Trash' }, 500, corsHeaders);
   }
 };

@@ -24,12 +24,14 @@ import {
   FileCode,
   ArrowUpDown,
   Loader2,
-  HardDrive
+  HardDrive,
+  RotateCcw
 } from 'lucide-react';
 import { DriveFolder, DriveBreadcrumb, MediaItem, UserProfile } from '../types';
 import { ApiClient } from '../services/api';
 import { useTransfer } from '../hooks/useTransfer';
 import { ShareModal } from './ShareModal';
+import { TrashView } from './TrashView';
 
 interface DriveExplorerProps {
   activeProfile: UserProfile;
@@ -126,6 +128,28 @@ export const DriveExplorer: React.FC<DriveExplorerProps> = ({ activeProfile }) =
   // Hidden file inputs
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Trash Bin & Undo Toast
+  const [showTrash, setShowTrash] = useState(false);
+  const [trashCount, setTrashCount] = useState(0);
+  const [undoToast, setUndoToast] = useState<{ id: string; type: 'media' | 'folder'; label: string } | null>(null);
+
+  const loadTrashCount = useCallback(async () => {
+    try {
+      const res = await ApiClient.fetchWithAuth('/api/trash');
+      if (res.ok) {
+        const data = await res.json() as any;
+        setTrashCount(Number(data.totalCount) || 0);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    loadTrashCount();
+    const onTrashChanged = () => loadTrashCount();
+    window.addEventListener('vault-trash-changed', onTrashChanged);
+    return () => window.removeEventListener('vault-trash-changed', onTrashChanged);
+  }, [loadTrashCount]);
 
   useEffect(() => {
     if (!authToken) {
@@ -387,7 +411,7 @@ export const DriveExplorer: React.FC<DriveExplorerProps> = ({ activeProfile }) =
 
   const handleDeleteItem = async (type: 'folder' | 'file', item: any) => {
     const label = type === 'folder' ? `folder "${item.name}" and all its contents` : `"${item.file_name}"`;
-    if (!confirm(`Permanently delete ${label}?`)) return;
+    if (!confirm(`Move ${label} to Trash? Items in Trash are kept for 30 days.`)) return;
 
     const endpoint = type === 'folder'
       ? `/api/drive/folders/${item.id}`
@@ -396,6 +420,32 @@ export const DriveExplorer: React.FC<DriveExplorerProps> = ({ activeProfile }) =
     const res = await ApiClient.fetchWithAuth(endpoint, { method: 'DELETE' });
     if (res.ok) {
       await loadBrowse();
+      await loadTrashCount();
+      window.dispatchEvent(new CustomEvent('vault-trash-changed'));
+      setUndoToast({
+        id: item.id,
+        type: type === 'folder' ? 'folder' : 'media',
+        label: type === 'folder' ? item.name : item.file_name
+      });
+      setTimeout(() => {
+        setUndoToast(prev => (prev?.id === item.id ? null : prev));
+      }, 8000);
+    }
+  };
+
+  const handleUndoTrash = async () => {
+    if (!undoToast) return;
+    const toast = undoToast;
+    setUndoToast(null);
+    const res = await ApiClient.fetchWithAuth('/api/trash/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [toast.id], type: toast.type })
+    });
+    if (res.ok) {
+      await loadBrowse();
+      await loadTrashCount();
+      window.dispatchEvent(new CustomEvent('vault-trash-changed'));
     }
   };
 
@@ -416,6 +466,22 @@ export const DriveExplorer: React.FC<DriveExplorerProps> = ({ activeProfile }) =
     if (['ZIP', 'RAR', '7Z', 'TAR', 'GZ'].includes(ext)) return <FileArchive className={`${sizeCls} text-amber-400`} />;
     return <FileText className={`${sizeCls} text-blue-400`} />;
   };
+
+  if (showTrash) {
+    return (
+      <TrashView
+        onBack={() => {
+          setShowTrash(false);
+          loadBrowse();
+          loadTrashCount();
+        }}
+        onRestored={() => {
+          loadBrowse();
+          loadTrashCount();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 pb-28 space-y-5">
@@ -472,6 +538,19 @@ export const DriveExplorer: React.FC<DriveExplorerProps> = ({ activeProfile }) =
             >
               <FolderUp className="h-4 w-4" />
               <span>Upload Folder</span>
+            </button>
+
+            <button
+              onClick={() => setShowTrash(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-vault-800 hover:bg-vault-750 border border-vault-700 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors"
+            >
+              <Trash2 className="h-4 w-4 text-red-400" />
+              <span>Trash</span>
+              {trashCount > 0 && (
+                <span className="rounded-full bg-red-500/20 border border-red-500/30 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                  {trashCount}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -1104,6 +1183,31 @@ export const DriveExplorer: React.FC<DriveExplorerProps> = ({ activeProfile }) =
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* Undo Trash Toast */}
+      {undoToast && (
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md">
+          <div className="rounded-2xl bg-vault-900 border border-vault-750 px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
+            <span className="text-slate-200 truncate">
+              Moved <span className="font-semibold text-white">{undoToast.label}</span> to Trash
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={handleUndoTrash}
+                className="flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 font-semibold text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                onClick={() => setUndoToast(null)}
+                className="p-1 text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}

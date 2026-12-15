@@ -21,9 +21,10 @@ import { ProfilePickerModal } from './components/ProfilePickerModal';
 import { PhoneRestoreWizard } from './components/PhoneRestoreWizard';
 import { TransfersTab } from './components/TransfersTab';
 import { DriveExplorer } from './components/DriveExplorer';
+import { TrashView } from './components/TrashView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
-import { LogOut, Sliders, Shield } from 'lucide-react';
+import { LogOut, Sliders, Shield, Trash2, RotateCcw, X } from 'lucide-react';
 
 function VaultApp() {
   const { isAuthenticated, loading: authLoading, login, logout } = useAuth();
@@ -64,6 +65,8 @@ function VaultApp() {
   // Modals & Drawers
   const [activeLightboxMedia, setActiveLightboxMedia] = useState<MediaItem | null>(null);
   const [shareMedia, setShareMedia] = useState<MediaItem | null>(null);
+  const [showSettingsTrash, setShowSettingsTrash] = useState(false);
+  const [galleryUndoToast, setGalleryUndoToast] = useState<{ id: string; label: string } | null>(null);
 
   // Hidden File Input
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -244,10 +247,33 @@ function VaultApp() {
   };
 
   const handleDeleteMedia = async (id: string) => {
+    const targetItem = media.find(m => m.id === id);
     await ApiClient.fetchWithAuth(`/api/media/${id}`, { method: 'DELETE' });
     setMedia(prev => prev.filter(m => m.id !== id));
     await loadAlbums();
     window.dispatchEvent(new CustomEvent('vault-media-deleted'));
+    window.dispatchEvent(new CustomEvent('vault-trash-changed'));
+    setGalleryUndoToast({ id, label: targetItem?.file_name || 'Media item' });
+    setTimeout(() => {
+      setGalleryUndoToast(prev => (prev?.id === id ? null : prev));
+    }, 8000);
+  };
+
+  const handleUndoGalleryDelete = async () => {
+    if (!galleryUndoToast) return;
+    const toast = galleryUndoToast;
+    setGalleryUndoToast(null);
+    const res = await ApiClient.fetchWithAuth('/api/trash/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [toast.id], type: 'media' })
+    });
+    if (res.ok) {
+      await loadMedia();
+      await loadAlbums();
+      window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
+      window.dispatchEvent(new CustomEvent('vault-trash-changed'));
+    }
   };
 
   const handleUpdateMediaAlbum = async (mediaId: string, albumId: string | null) => {
@@ -386,6 +412,15 @@ function VaultApp() {
           )}
 
           {currentTab === 'settings' && (
+            showSettingsTrash ? (
+              <TrashView
+                onBack={() => setShowSettingsTrash(false)}
+                onRestored={() => {
+                  loadMedia();
+                  loadAlbums();
+                }}
+              />
+            ) : (
             <div className="max-w-4xl mx-auto px-4 py-8 pb-28 space-y-8">
               <div>
                 <h1 className="text-2xl font-bold tracking-tight text-white">Settings & Synchronization</h1>
@@ -394,6 +429,25 @@ function VaultApp() {
 
               {/* Storage Statistics Widget */}
               <StorageStatsBar variant="detailed" />
+
+              {/* Trash Bin Card */}
+              <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/15 text-red-400">
+                    <Trash2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-white text-sm">30-Day Trash Bin</h3>
+                    <p className="text-xs text-slate-400">Restore recently deleted photos, videos, folders, and files</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowSettingsTrash(true)}
+                  className="rounded-xl bg-vault-800 hover:bg-vault-750 border border-vault-700 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0"
+                >
+                  Open Trash Bin
+                </button>
+              </div>
 
               {/* Selective Phone-Switch Restore Wizard */}
               <PhoneRestoreWizard
@@ -472,9 +526,36 @@ function VaultApp() {
                 </button>
               </div>
             </div>
+            )
           )}
         </ErrorBoundary>
       </main>
+
+      {/* Gallery Undo Trash Toast */}
+      {galleryUndoToast && (
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md">
+          <div className="rounded-2xl bg-vault-900 border border-vault-750 px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
+            <span className="text-slate-200 truncate">
+              Moved <span className="font-semibold text-white">{galleryUndoToast.label}</span> to Trash
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={handleUndoGalleryDelete}
+                className="flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 font-semibold text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                onClick={() => setGalleryUndoToast(null)}
+                className="p-1 text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Fullscreen Lightbox */}
       {activeLightboxMedia && (
