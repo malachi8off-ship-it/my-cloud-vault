@@ -21,8 +21,9 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     const isPublicShareEndpoint = url.pathname.startsWith('/api/share/') && 
       !url.pathname.endsWith('/index') && 
       url.pathname !== '/api/share/list';
+    const isPublicSharesReadEndpoint = url.pathname.startsWith('/api/shares/') && request.method === 'GET';
 
-    if (!isLoginEndpoint && !isPublicShareEndpoint) {
+    if (!isLoginEndpoint && !isPublicShareEndpoint && !isPublicSharesReadEndpoint) {
       const token = extractAuthToken(request);
       const secret = (env.APP_PASSWORD || '').trim();
 

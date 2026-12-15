@@ -1,9 +1,9 @@
 import React from 'react';
-import { Images, FolderHeart, UploadCloud, Settings, ArrowUpCircle, User } from 'lucide-react';
+import { Images, FolderHeart, HardDrive, UploadCloud, Settings, ArrowUpCircle, User } from 'lucide-react';
 import { useTransfer } from '../hooks/useTransfer';
 import { UserProfile } from '../types';
 
-export type TabType = 'photos' | 'albums' | 'transfers' | 'settings';
+export type TabType = 'photos' | 'albums' | 'files' | 'transfers' | 'settings';
 
 interface NavigationProps {
   currentTab: TabType;
@@ -106,6 +106,17 @@ export const Navigation: React.FC<NavigationProps> = ({
               <span>Albums</span>
             </button>
             <button
+              onClick={() => onSelectTab('files')}
+              className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
+                currentTab === 'files'
+                  ? 'bg-blue-600/15 text-blue-400 border border-blue-500/20'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-vault-900'
+              }`}
+            >
+              <HardDrive className="h-4 w-4" />
+              <span>Files</span>
+            </button>
+            <button
               onClick={() => onSelectTab('transfers')}
               className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors relative ${
                 currentTab === 'transfers'
@@ -188,12 +199,22 @@ export const Navigation: React.FC<NavigationProps> = ({
 
         <button
           onClick={() => onSelectTab('albums')}
-          className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium transition-colors ${
+          className={`flex flex-col items-center gap-1 py-1 px-2 text-xs font-medium transition-colors ${
             currentTab === 'albums' ? 'text-blue-500' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           <FolderHeart className="h-5 w-5" />
           <span>Albums</span>
+        </button>
+
+        <button
+          onClick={() => onSelectTab('files')}
+          className={`flex flex-col items-center gap-1 py-1 px-2 text-xs font-medium transition-colors ${
+            currentTab === 'files' ? 'text-blue-500' : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <HardDrive className="h-5 w-5" />
+          <span>Files</span>
         </button>
 
         <button

@@ -20,6 +20,7 @@ import { PublicShareView } from './components/PublicShareView';
 import { ProfilePickerModal } from './components/ProfilePickerModal';
 import { PhoneRestoreWizard } from './components/PhoneRestoreWizard';
 import { TransfersTab } from './components/TransfersTab';
+import { DriveExplorer } from './components/DriveExplorer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 import { LogOut, Sliders, Shield } from 'lucide-react';
@@ -374,6 +375,10 @@ function VaultApp() {
                 onOrganizeFolders={handleOrganizeAlbums}
               />
             )
+          )}
+
+          {currentTab === 'files' && (
+            <DriveExplorer activeProfile={activeProfile} />
           )}
 
           {currentTab === 'transfers' && (

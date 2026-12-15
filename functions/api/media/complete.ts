@@ -1,4 +1,4 @@
-import { Env, checkAndTriggerAutoBackup } from '../../utils/db';
+import { Env, checkAndTriggerAutoBackup, ensureDriveSchema } from '../../utils/db';
 import { getCorsHeaders, jsonResponse } from '../../utils/cors';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -6,10 +6,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const corsHeaders = getCorsHeaders(request);
 
   try {
+    await ensureDriveSchema(env.DB);
     const body = await request.json().catch(() => ({})) as any;
     const {
       id,
       album_id = null,
+      folder_id = null,
+      in_drive = 0,
+      is_document = 0,
       folder_name = null,
       file_name,
       mime_type,
@@ -60,14 +64,20 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // 1. Insert into media
     // 2. Insert into media_chunks
     const safeUploadedBy = (uploaded_by && String(uploaded_by).trim()) || 'Malachi';
+    const resolvedDriveFolderId = folder_id === 'root' || folder_id === '' ? null : (folder_id || null);
+    const inDriveInt = in_drive ? 1 : 0;
+    const isDocumentInt = is_document ? 1 : 0;
 
     const stmts: D1PreparedStatement[] = [
       env.DB.prepare(`
-        INSERT INTO media (id, album_id, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, uploaded_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO media (id, album_id, folder_id, in_drive, is_document, file_name, mime_type, file_size, taken_at, uploaded_at, is_chunked, total_chunks, thumbnail_base64, uploaded_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         id,
         resolvedAlbumId,
+        resolvedDriveFolderId,
+        inDriveInt,
+        isDocumentInt,
         file_name,
         mime_type,
         file_size,

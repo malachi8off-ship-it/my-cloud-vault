@@ -11,6 +11,9 @@ export interface Env {
 export interface MediaRecord {
   id: string;
   album_id: string | null;
+  folder_id?: string | null;
+  in_drive?: number;
+  is_document?: number;
   file_name: string;
   mime_type: string;
   file_size: number;
@@ -20,6 +23,15 @@ export interface MediaRecord {
   total_chunks: number;
   thumbnail_base64: string | null;
   uploaded_by?: string;
+}
+
+export interface DriveFolderRecord {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface MediaChunkRecord {
@@ -40,10 +52,76 @@ export interface AlbumRecord {
 
 export interface ShareLinkRecord {
   token: string;
-  media_id: string;
+  media_id: string | null;
+  folder_id?: string | null;
   created_at: number;
   expires_at: number | null;
   views_count: number;
+}
+
+let driveSchemaEnsured = false;
+
+/**
+ * Safely ensure Drive tables, columns, and indexes exist on existing D1 databases.
+ * Runs at most once per Worker isolate cold start.
+ */
+export async function ensureDriveSchema(db: D1Database): Promise<void> {
+  if (driveSchemaEnsured) return;
+
+  try {
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS drive_folders (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        parent_id TEXT NULL,
+        created_by TEXT,
+        created_at TEXT,
+        updated_at TEXT
+      )
+    `).run();
+
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_drive_folders_parent ON drive_folders(parent_id)').run();
+
+    const alterStatements = [
+      'ALTER TABLE media ADD COLUMN folder_id TEXT NULL',
+      'ALTER TABLE media ADD COLUMN in_drive INTEGER DEFAULT 0',
+      'ALTER TABLE media ADD COLUMN is_document INTEGER DEFAULT 0',
+      'ALTER TABLE share_links ADD COLUMN folder_id TEXT NULL'
+    ];
+
+    for (const sql of alterStatements) {
+      try {
+        await db.prepare(sql).run();
+      } catch {
+        // Column already exists; ignore
+      }
+    }
+
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_media_folder_name_size ON media(folder_id, file_name, file_size)'
+    ).run();
+
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS shares (
+        token TEXT PRIMARY KEY,
+        media_id TEXT NULL,
+        folder_id TEXT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER,
+        views_count INTEGER DEFAULT 0
+      )
+    `).run();
+
+    try {
+      await db.prepare('ALTER TABLE shares ADD COLUMN folder_id TEXT NULL').run();
+    } catch {
+      // Column already exists
+    }
+
+    driveSchemaEnsured = true;
+  } catch (err) {
+    console.warn('ensureDriveSchema warning:', err);
+  }
 }
 
 /**

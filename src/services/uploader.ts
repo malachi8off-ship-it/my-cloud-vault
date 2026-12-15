@@ -9,6 +9,10 @@ export const CHUNK_SIZE = 19 * 1024 * 1024; // 19 MB in bytes
 export interface UploadOptions {
   concurrency?: number; // 1 - 4 workers, default 3
   uploadedBy?: string;
+  folderId?: string | null;
+  inDrive?: boolean;
+  isDocument?: boolean;
+  pacingDelayMs?: number;
   onProgress?: (progress: {
     progressBytes: number;
     totalBytes: number;
@@ -25,6 +29,10 @@ export class UploadWorkerPool {
   private fingerprint: string;
   private mediaId: string;
   private albumId: string | null;
+  private folderId: string | null;
+  private inDrive: boolean;
+  private isDocument: boolean;
+  private pacingDelayMs: number;
   private uploadedBy: string;
   private concurrency: number;
   private totalChunks: number;
@@ -39,11 +47,19 @@ export class UploadWorkerPool {
 
   constructor(file: File, albumId: string | null = null, options: UploadOptions = {}) {
     this.file = file;
-    this.fingerprint = `${file.name}_${file.size}_${file.lastModified}`;
+    this.folderId = options.folderId ?? null;
+    this.inDrive = !!options.inDrive;
+    this.isDocument = !!options.isDocument;
+    this.pacingDelayMs = options.pacingDelayMs ?? (this.inDrive ? 1500 : 0);
+    this.fingerprint = this.inDrive
+      ? `drive_${this.folderId || 'root'}_${file.name}_${file.size}_${file.lastModified}`
+      : `${file.name}_${file.size}_${file.lastModified}`;
     this.mediaId = crypto.randomUUID();
     this.albumId = albumId;
     this.uploadedBy = options.uploadedBy || 'Malachi';
-    this.concurrency = Math.max(1, Math.min(options.concurrency || 3, 4));
+    this.concurrency = this.inDrive
+      ? Math.max(1, Math.min(options.concurrency || 2, 2))
+      : Math.max(1, Math.min(options.concurrency || 3, 4));
     this.totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
     this.onProgress = options.onProgress;
   }
@@ -66,7 +82,8 @@ export class UploadWorkerPool {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           file_name: this.file.name,
-          file_size: this.file.size
+          file_size: this.file.size,
+          ...(this.inDrive ? { folder_id: this.folderId, in_drive: true } : {})
         })
       });
 
@@ -150,6 +167,9 @@ export class UploadWorkerPool {
             uploadedBytes += meta.chunk_size;
             this.reportProgress(uploadedBytes, completedChunksMap.size);
           });
+          if (this.pacingDelayMs > 0 && currentPendingIndex < pendingIndices.length && !this.isPaused && !this.isCancelled) {
+            await new Promise(r => setTimeout(r, this.pacingDelayMs));
+          }
         } catch (err: any) {
           if (!fatalError && !this.isPaused && !this.isCancelled) {
             fatalError = err;
@@ -303,7 +323,10 @@ export class UploadWorkerPool {
       body: JSON.stringify({
         id: this.mediaId,
         album_id: this.albumId,
-        folder_name: this.albumId ? undefined : 'Manual Uploads',
+        folder_id: this.inDrive ? this.folderId : null,
+        in_drive: this.inDrive ? 1 : 0,
+        is_document: this.isDocument ? 1 : 0,
+        folder_name: this.inDrive ? undefined : (this.albumId ? undefined : 'Manual Uploads'),
         file_name: this.file.name,
         mime_type: this.file.type || 'application/octet-stream',
         file_size: this.file.size,

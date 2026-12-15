@@ -3,6 +3,12 @@ import { TransferTask, MediaItem } from '../types';
 import { UploadWorkerPool, CHUNK_SIZE } from '../services/uploader';
 import { DownloadWorkerPool } from '../services/downloader';
 
+export interface DriveUploadItem {
+  file: File;
+  folderId: string | null;
+  isDocument: boolean;
+}
+
 interface TransferContextType {
   transfers: TransferTask[];
   isDrawerOpen: boolean;
@@ -10,6 +16,7 @@ interface TransferContextType {
   concurrency: number;
   setConcurrency: (val: number) => void;
   queueUploads: (files: File[], targetAlbumId?: string | null, uploadedBy?: string) => void;
+  queueDriveUploads: (items: DriveUploadItem[], uploadedBy?: string) => void;
   startDownload: (media: MediaItem, isShareToken?: string) => void;
   queueBatchDownloads: (items: MediaItem[], maxConcurrent?: number) => void;
   pauseTransfer: (id: string) => void;
@@ -92,8 +99,12 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     if (!task.fileRef) return;
 
     const pool = new UploadWorkerPool(task.fileRef, task.targetAlbumId, {
-      concurrency,
+      concurrency: task.inDrive ? Math.min(concurrency, 2) : concurrency,
       uploadedBy: task.uploadedBy,
+      folderId: task.folderId,
+      inDrive: task.inDrive,
+      isDocument: task.isDocument,
+      pacingDelayMs: task.inDrive ? 1500 : 0,
       onProgress: (p) => {
         updateTask(task.id, {
           progressBytes: p.progressBytes,
@@ -123,6 +134,9 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
           speedBytesPerSec: 0
         });
         window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
+        if (task.inDrive) {
+          window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
+        }
       }
     } catch (err: any) {
       if (err.message !== 'Upload cancelled by user') {
@@ -172,6 +186,59 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     newTasks.forEach(task => {
       startNextUpload(task);
     });
+  }, [startNextUpload]);
+
+  const queueDriveUploads = useCallback((items: DriveUploadItem[], uploadedBy: string = 'Malachi') => {
+    if (items.length === 0) return;
+
+    const newTasks: TransferTask[] = items.map(({ file, folderId, isDocument }) => {
+      const id = `drive_${folderId || 'root'}_${file.name}_${file.size}_${file.lastModified}`;
+      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      return {
+        id,
+        type: 'upload',
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        status: 'queued',
+        progressBytes: 0,
+        totalBytes: file.size,
+        speedBytesPerSec: 0,
+        totalChunks,
+        completedChunks: 0,
+        fileRef: file,
+        targetAlbumId: null,
+        folderId,
+        inDrive: true,
+        isDocument,
+        uploadedBy
+      };
+    });
+
+    setTransfers(prev => {
+      const existingIds = new Set(prev.map(t => t.id));
+      const fresh = newTasks.filter(t => !existingIds.has(t.id));
+      return [...prev, ...fresh];
+    });
+
+    setIsDrawerOpen(true);
+
+    // Run Drive bulk uploads with bounded concurrency (2 files at a time) so RAM stays flat across thousands of files
+    let index = 0;
+    const maxConcurrentFiles = 2;
+
+    const runNext = async () => {
+      while (index < newTasks.length) {
+        const task = newTasks[index++];
+        if (!task) break;
+        await startNextUpload(task);
+      }
+    };
+
+    const workers = Math.min(maxConcurrentFiles, newTasks.length);
+    for (let i = 0; i < workers; i++) {
+      runNext();
+    }
   }, [startNextUpload]);
 
   const startDownload = useCallback(async (media: MediaItem, isShareToken?: string) => {
@@ -366,6 +433,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       concurrency,
       setConcurrency,
       queueUploads,
+      queueDriveUploads,
       startDownload,
       queueBatchDownloads,
       pauseTransfer,

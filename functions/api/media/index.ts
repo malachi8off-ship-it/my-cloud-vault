@@ -1,4 +1,4 @@
-import { Env, MediaRecord } from '../../utils/db';
+import { Env, MediaRecord, ensureDriveSchema } from '../../utils/db';
 import { getCorsHeaders, handleOptions, jsonResponse } from '../../utils/cors';
 
 export const onRequestOptions: PagesFunction<Env> = async (context) => {
@@ -11,6 +11,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const url = new URL(request.url);
 
   try {
+    await ensureDriveSchema(env.DB);
     const q = (url.searchParams.get('q') || '').trim();
     const albumId = url.searchParams.get('album_id');
     const uploader = (url.searchParams.get('uploaded_by') || '').trim();
@@ -22,7 +23,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     const offset = parseInt(url.searchParams.get('offset') || '0', 10);
     const countOnly = url.searchParams.get('count_only') === 'true' || url.searchParams.get('summary_only') === 'true';
 
-    let whereClause = ' WHERE 1=1';
+    let whereClause = ' WHERE COALESCE(is_document, 0) = 0';
     const params: any[] = [];
 
     if (q) {

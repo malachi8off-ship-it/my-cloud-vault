@@ -1,6 +1,9 @@
 export interface MediaItem {
   id: string;
   album_id: string | null;
+  folder_id?: string | null;
+  in_drive?: number;
+  is_document?: number;
   file_name: string;
   mime_type: string;
   file_size: number;
@@ -12,6 +15,21 @@ export interface MediaItem {
   has_thumbnail?: number | boolean;
   uploaded_by?: string;
   chunks?: MediaChunk[];
+}
+
+export interface DriveFolder {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  item_count?: number;
+}
+
+export interface DriveBreadcrumb {
+  id: string;
+  name: string;
 }
 
 export interface MediaChunk {
@@ -33,7 +51,8 @@ export interface Album {
 
 export interface ShareLink {
   token: string;
-  media_id: string;
+  media_id: string | null;
+  folder_id?: string | null;
   created_at: number;
   expires_at: number | null;
   views_count: number;
@@ -63,6 +82,9 @@ export interface TransferTask {
   fileRef?: File; // for uploads
   mediaRef?: MediaItem; // for downloads
   targetAlbumId?: string | null;
+  folderId?: string | null;
+  inDrive?: boolean;
+  isDocument?: boolean;
   uploadedBy?: string;
 }
 

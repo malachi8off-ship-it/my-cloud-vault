@@ -1,41 +1,52 @@
 import React, { useState, useEffect } from 'react';
-import { X, Share2, Copy, Check, Clock, Trash2, ExternalLink } from 'lucide-react';
-import { MediaItem, ShareLink } from '../types';
+import { X, Share2, Copy, Check, Clock, Trash2, ExternalLink, Folder } from 'lucide-react';
+import { MediaItem, DriveFolder, ShareLink } from '../types';
 import { ApiClient } from '../services/api';
 
 interface ShareModalProps {
-  media: MediaItem;
+  media?: MediaItem | null;
+  folder?: DriveFolder | null;
   onClose: () => void;
 }
 
-export const ShareModal: React.FC<ShareModalProps> = ({ media, onClose }) => {
+export const ShareModal: React.FC<ShareModalProps> = ({ media, folder, onClose }) => {
   const [duration, setDuration] = useState<'1h' | '24h' | '7d' | '30d' | 'never'>('24h');
   const [loading, setLoading] = useState(false);
   const [generatedLink, setGeneratedLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [activeShares, setActiveShares] = useState<ShareLink[]>([]);
 
+  const targetId = folder ? folder.id : media?.id;
+  const targetName = folder ? folder.name : (media?.file_name || 'Item');
+  const isFolder = !!folder;
+
   const loadActiveShares = async () => {
+    if (!targetId) return;
     try {
-      const res = await ApiClient.fetchWithAuth('/api/share/list');
+      const query = isFolder ? `folder_id=${encodeURIComponent(targetId)}` : `media_id=${encodeURIComponent(targetId)}`;
+      const res = await ApiClient.fetchWithAuth(`/api/shares?${query}`);
       if (res.ok) {
         const list = await res.json() as ShareLink[];
-        setActiveShares(list.filter(s => s.media_id === media.id));
+        setActiveShares(Array.isArray(list) ? list : []);
       }
     } catch {}
   };
 
   useEffect(() => {
     loadActiveShares();
-  }, [media.id]);
+  }, [targetId, isFolder]);
 
   const handleCreate = async () => {
+    if (!targetId) return;
     setLoading(true);
     try {
-      const res = await ApiClient.fetchWithAuth(`/api/media/${media.id}/share`, {
+      const res = await ApiClient.fetchWithAuth('/api/shares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ duration })
+        body: JSON.stringify({
+          ...(isFolder ? { folder_id: targetId } : { media_id: targetId }),
+          duration
+        })
       });
 
       if (res.ok) {
@@ -57,7 +68,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ media, onClose }) => {
 
   const handleRevoke = async (token: string) => {
     try {
-      await ApiClient.fetchWithAuth(`/api/share/${token}`, { method: 'DELETE' });
+      await ApiClient.fetchWithAuth(`/api/shares/${token}`, { method: 'DELETE' });
       setActiveShares(prev => prev.filter(s => s.token !== token));
       if (generatedLink && generatedLink.includes(token)) {
         setGeneratedLink(null);
@@ -70,8 +81,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({ media, onClose }) => {
       <div className="w-full max-w-md rounded-2xl bg-vault-900 border border-vault-800 p-6 shadow-2xl">
         <div className="flex items-center justify-between pb-3 border-b border-vault-850">
           <div className="flex items-center gap-2">
-            <Share2 className="h-5 w-5 text-blue-500" />
-            <h3 className="font-semibold text-white text-base">Share Media</h3>
+            {isFolder ? <Folder className="h-5 w-5 text-blue-500" /> : <Share2 className="h-5 w-5 text-blue-500" />}
+            <h3 className="font-semibold text-white text-base">
+              {isFolder ? 'Share Folder' : 'Share File'}
+            </h3>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white">
             <X className="h-5 w-5" />
@@ -79,9 +92,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({ media, onClose }) => {
         </div>
 
         <div className="mt-4">
-          <p className="text-xs text-slate-300 truncate font-medium">{media.file_name}</p>
+          <p className="text-xs text-slate-300 truncate font-medium">{targetName}</p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Create an unlisted public link. Anyone with this link can view or download the file until it expires.
+            {isFolder
+              ? 'Create a public folder link. Recipients can browse subfolders, preview files, and download.'
+              : 'Create an unlisted public link. Anyone with this link can view or download the file until it expires.'}
           </p>
         </div>
 
