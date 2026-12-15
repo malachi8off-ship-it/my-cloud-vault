@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   X,
   Download,
@@ -11,8 +11,6 @@ import {
   HardDrive,
   Layers,
   FolderPlus,
-  Play,
-  Film,
   User
 } from 'lucide-react';
 import { MediaItem, Album } from '../types';
@@ -53,8 +51,32 @@ export const Lightbox: React.FC<LightboxProps> = ({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showAlbumMenu, setShowAlbumMenu] = useState(false);
+  const [authToken, setAuthToken] = useState<string | null>(() => ApiClient.getSyncToken());
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const { startDownload } = useTransfer();
+
+  const stopVideoPlayback = useCallback(() => {
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    stopVideoPlayback();
+    onClose();
+  }, [stopVideoPlayback, onClose]);
+
+  useEffect(() => {
+    if (!authToken) {
+      ApiClient.getToken().then((t) => {
+        if (t) setAuthToken(t);
+      });
+    }
+  }, [authToken]);
 
   useEffect(() => {
     setCurrentMedia(media);
@@ -67,39 +89,52 @@ export const Lightbox: React.FC<LightboxProps> = ({
     }
   }, [media]);
 
+  useEffect(() => {
+    return () => {
+      stopVideoPlayback();
+    };
+  }, [currentMedia?.id, stopVideoPlayback]);
+
   const currentIndex = allMedia.findIndex(m => m.id === currentMedia?.id);
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex < allMedia.length - 1;
 
   const handlePrev = useCallback(() => {
     if (hasPrev) {
+      stopVideoPlayback();
       setCurrentMedia(allMedia[currentIndex - 1]);
     }
-  }, [hasPrev, currentIndex, allMedia]);
+  }, [hasPrev, currentIndex, allMedia, stopVideoPlayback]);
 
   const handleNext = useCallback(() => {
     if (hasNext) {
+      stopVideoPlayback();
       setCurrentMedia(allMedia[currentIndex + 1]);
     }
-  }, [hasNext, currentIndex, allMedia]);
+  }, [hasNext, currentIndex, allMedia, stopVideoPlayback]);
 
   // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleClose();
       if (e.key === 'ArrowLeft') handlePrev();
       if (e.key === 'ArrowRight') handleNext();
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, handlePrev, handleNext]);
+  }, [handleClose, handlePrev, handleNext]);
 
   if (!currentMedia) return null;
 
   const isVideo = currentMedia.mime_type.toLowerCase().startsWith('video/');
-  // Direct chunk stream for single-chunk media, or thumbnail fallback
+  // Direct chunk stream for single-chunk images
   const firstChunkUrl = ApiClient.getAuthenticatedUrl(`/api/media/${currentMedia.id}/chunk/0`);
+  // HTTP 206 byte-range stream for all videos (single-chunk and multi-chunk)
+  const streamBase = ApiClient.getFullUrl(`/api/media/${currentMedia.id}/stream`);
+  const streamUrl = authToken
+    ? `${streamBase}?token=${encodeURIComponent(authToken)}`
+    : ApiClient.getAuthenticatedUrl(`/api/media/${currentMedia.id}/stream`);
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -118,7 +153,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
       <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between p-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
         <div className="flex items-center gap-3 text-white">
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 active:scale-95 transition-all"
           >
             <X className="h-5 w-5" />
@@ -225,33 +260,25 @@ export const Lightbox: React.FC<LightboxProps> = ({
       {/* Main media display */}
       <div className="relative flex h-full w-full items-center justify-center p-4">
         {isVideo ? (
-          <div className="relative max-h-[85vh] max-w-[90vw] flex items-center justify-center">
-            {currentMedia.is_chunked === 0 ? (
-              <video
-                src={firstChunkUrl}
-                controls
-                autoPlay
-                playsInline
-                className="max-h-[85vh] max-w-[90vw] rounded-xl object-contain shadow-2xl"
-              />
-            ) : (
-              <div className="flex flex-col items-center gap-4 text-center p-8 bg-vault-900/80 rounded-2xl border border-vault-800 max-w-md">
-                <Film className="h-16 w-16 text-blue-500 animate-pulse" />
-                <div>
-                  <h4 className="font-semibold text-white">{currentMedia.file_name}</h4>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Multi-part file ({currentMedia.total_chunks} x 19MB chunks, {formatBytes(currentMedia.file_size)})
-                  </p>
-                </div>
-                <button
-                  onClick={() => startDownload(currentMedia)}
-                  className="flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-5 py-2.5 font-medium text-white shadow-lg shadow-blue-600/30 transition-all"
-                >
-                  <Download className="h-4 w-4" />
-                  <span>Download & Play ({formatBytes(currentMedia.file_size)})</span>
-                </button>
-              </div>
-            )}
+          <div className="relative max-h-[85vh] max-w-[90vw] flex flex-col items-center justify-center gap-3">
+            <video
+              ref={videoRef}
+              key={currentMedia.id}
+              src={streamUrl}
+              poster={currentMedia.thumbnail_base64 || undefined}
+              controls
+              autoPlay
+              playsInline
+              preload="metadata"
+              className="max-h-[75vh] max-w-[90vw] rounded-xl object-contain shadow-2xl bg-black"
+            />
+            <button
+              onClick={() => startDownload(currentMedia)}
+              className="flex items-center gap-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-4 py-2 text-xs font-medium text-white backdrop-blur-md transition-all"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Download to Device ({formatBytes(currentMedia.file_size)})</span>
+            </button>
           </div>
         ) : (
           <img
