@@ -111,13 +111,9 @@ npx wrangler d1 execute my-cloud-vault-db --remote --file=schema.sql
 
 ## Screenshots
 
-| Gallery Timeline | Drive Files Explorer |
-| :---: | :---: |
-| ![Gallery Timeline](docs/screenshots/gallery-timeline.png) | ![Drive Files Explorer](docs/screenshots/drive-files.png) |
-
-| Video Streaming Lightbox | Android Transfers & Background Sync |
-| :---: | :---: |
-| ![Video Streaming Lightbox](docs/screenshots/video-streaming.png) | ![Android Transfers & Sync](docs/screenshots/transfers-sync.png) |
+| Gallery Timeline | Drive Files Explorer | Video Streaming Lightbox | Android Transfers & Background Sync |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/Gallery_timeline.jpg" width="220" alt="Gallery Timeline" /> | <img src="docs/screenshots/drive_files_explorer.jpg" width="220" alt="Drive Files Explorer" /> | <img src="docs/screenshots/vid_streaming_lightox.jpg" width="220" alt="Video Streaming Lightbox" /> | <img src="docs/screenshots/android_transfers_and_background_sync.jpg" width="220" alt="Android Transfers & Background Sync" /> |
 
 ---
 
