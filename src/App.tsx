@@ -180,14 +180,21 @@ function VaultApp() {
     }
   }, [isAuthenticated, loadMedia, loadAlbums]);
 
-  // Listen for media uploaded event (from upload engine or background sync)
+  // Listen for media uploaded event (debounced to avoid refresh storms during bulk uploads)
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const handleUploaded = () => {
-      loadMedia();
-      loadAlbums();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        loadMedia();
+        loadAlbums();
+      }, 5000);
     };
     window.addEventListener('vault-media-uploaded', handleUploaded);
-    return () => window.removeEventListener('vault-media-uploaded', handleUploaded);
+    return () => {
+      window.removeEventListener('vault-media-uploaded', handleUploaded);
+      if (timer) clearTimeout(timer);
+    };
   }, [loadMedia, loadAlbums]);
 
   const handleOpenUpload = (albumId: string | null = null) => {

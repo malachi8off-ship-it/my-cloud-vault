@@ -108,8 +108,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // Execute batch
     await env.DB.batch(stmts);
 
-    // Auto disaster-recovery check in background (non-blocking)
-    context.waitUntil(checkAndTriggerAutoBackup(env));
+    // Auto disaster-recovery check in background (skip during Drive bulk uploads to avoid D1 read spikes)
+    if (!inDriveInt) {
+      context.waitUntil(checkAndTriggerAutoBackup(env));
+    }
 
     return jsonResponse({
       success: true,

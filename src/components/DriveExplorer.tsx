@@ -186,9 +186,18 @@ export const DriveExplorer: React.FC<DriveExplorerProps> = ({ activeProfile }) =
   }, [loadBrowse]);
 
   useEffect(() => {
-    const handleRefresh = () => loadBrowse();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const handleRefresh = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        loadBrowse();
+      }, 3000);
+    };
     window.addEventListener('vault-drive-uploaded', handleRefresh);
-    return () => window.removeEventListener('vault-drive-uploaded', handleRefresh);
+    return () => {
+      window.removeEventListener('vault-drive-uploaded', handleRefresh);
+      if (timer) clearTimeout(timer);
+    };
   }, [loadBrowse]);
 
   // Close context menu on outside click

@@ -47,8 +47,12 @@ export const StorageStatsBar: React.FC<StorageStatsBarProps> = ({
   useEffect(() => {
     fetchStats();
 
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const handleRefresh = () => {
-      fetchStats();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        fetchStats();
+      }, 5000);
     };
 
     window.addEventListener('vault-media-uploaded', handleRefresh);
@@ -57,6 +61,7 @@ export const StorageStatsBar: React.FC<StorageStatsBarProps> = ({
     return () => {
       window.removeEventListener('vault-media-uploaded', handleRefresh);
       window.removeEventListener('vault-media-deleted', handleRefresh);
+      if (timer) clearTimeout(timer);
     };
   }, [fetchStats]);
 

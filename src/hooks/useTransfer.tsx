@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useRef, useCallback, useEff
 import { TransferTask, MediaItem } from '../types';
 import { UploadWorkerPool, CHUNK_SIZE } from '../services/uploader';
 import { DownloadWorkerPool } from '../services/downloader';
+import { ApiClient } from '../services/api';
 
 export interface DriveUploadItem {
   file: File;
@@ -95,7 +96,10 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     setTransfers(prev => prev.map(t => (t.id === id ? { ...t, ...updates } : t)));
   }, []);
 
-  const startNextUpload = useCallback(async (task: TransferTask) => {
+  const startNextUpload = useCallback(async (
+    task: TransferTask,
+    opts?: { silentEvents?: boolean; skipDuplicateCheck?: boolean }
+  ) => {
     if (!task.fileRef) return;
 
     const pool = new UploadWorkerPool(task.fileRef, task.targetAlbumId, {
@@ -105,6 +109,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       inDrive: task.inDrive,
       isDocument: task.isDocument,
       pacingDelayMs: task.inDrive ? 1500 : 0,
+      skipDuplicateCheck: opts?.skipDuplicateCheck,
       onProgress: (p) => {
         updateTask(task.id, {
           progressBytes: p.progressBytes,
@@ -133,9 +138,11 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
           progressBytes: task.totalBytes,
           speedBytesPerSec: 0
         });
-        window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
-        if (task.inDrive) {
-          window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
+        if (!opts?.silentEvents) {
+          window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
+          if (task.inDrive) {
+            window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
+          }
         }
       }
     } catch (err: any) {
@@ -188,32 +195,83 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     });
   }, [startNextUpload]);
 
-  const queueDriveUploads = useCallback((items: DriveUploadItem[], uploadedBy: string = 'Malachi') => {
+  const queueDriveUploads = useCallback(async (items: DriveUploadItem[], uploadedBy: string = 'Malachi') => {
     if (items.length === 0) return;
 
-    const newTasks: TransferTask[] = items.map(({ file, folderId, isDocument }) => {
+    // 1. Batch pre-check duplicates once per folder instead of per-file D1 queries
+    const dupKeysByFolder = new Map<string, Set<string>>();
+    const filesByFolder = new Map<string, { folderId: string | null; files: { file_name: string; file_size: number }[] }>();
+
+    for (const item of items) {
+      const key = item.folderId || 'root';
+      if (!filesByFolder.has(key)) {
+        filesByFolder.set(key, { folderId: item.folderId, files: [] });
+      }
+      filesByFolder.get(key)!.files.push({
+        file_name: item.file.name,
+        file_size: item.file.size
+      });
+    }
+
+    await Promise.all(
+      Array.from(filesByFolder.entries()).map(async ([folderKey, group]) => {
+        try {
+          const res = await ApiClient.fetchWithAuth('/api/media/check-duplicate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              folder_id: group.folderId,
+              in_drive: true,
+              files: group.files
+            })
+          });
+          if (res.ok) {
+            const data = await res.json() as { existingKeys?: string[] };
+            dupKeysByFolder.set(folderKey, new Set(data.existingKeys || []));
+          }
+        } catch {
+          // Fallback cleanly if batch check fails
+        }
+      })
+    );
+
+    const newTasks: TransferTask[] = [];
+    const tasksToUpload: TransferTask[] = [];
+    let batchCheckedAllFolders = dupKeysByFolder.size === filesByFolder.size;
+
+    for (const { file, folderId, isDocument } of items) {
       const id = `drive_${folderId || 'root'}_${file.name}_${file.size}_${file.lastModified}`;
       const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
-      return {
+      const folderKey = folderId || 'root';
+      const dupSet = dupKeysByFolder.get(folderKey);
+      const isDuplicate = dupSet ? dupSet.has(`${file.name.trim()}::${file.size}`) : false;
+
+      const task: TransferTask = {
         id,
         type: 'upload',
         fileName: file.name,
         fileSize: file.size,
         mimeType: file.type || 'application/octet-stream',
-        status: 'queued',
-        progressBytes: 0,
+        status: isDuplicate ? 'completed' : 'queued',
+        progressBytes: isDuplicate ? file.size : 0,
         totalBytes: file.size,
         speedBytesPerSec: 0,
+        error: isDuplicate ? 'Duplicate: already backed up' : undefined,
         totalChunks,
-        completedChunks: 0,
-        fileRef: file,
+        completedChunks: isDuplicate ? totalChunks : 0,
+        fileRef: isDuplicate ? undefined : file,
         targetAlbumId: null,
         folderId,
         inDrive: true,
         isDocument,
         uploadedBy
       };
-    });
+
+      newTasks.push(task);
+      if (!isDuplicate) {
+        tasksToUpload.push(task);
+      }
+    }
 
     setTransfers(prev => {
       const existingIds = new Set(prev.map(t => t.id));
@@ -223,22 +281,39 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
 
     setIsDrawerOpen(true);
 
-    // Run Drive bulk uploads with bounded concurrency (2 files at a time) so RAM stays flat across thousands of files
+    if (tasksToUpload.length === 0) return;
+
+    // 2. Run Drive bulk uploads with bounded concurrency (2 files at a time)
+    // and throttled refresh events (at most once every 12s + once at batch end)
     let index = 0;
+    let lastEmitAt = Date.now();
     const maxConcurrentFiles = 2;
 
     const runNext = async () => {
-      while (index < newTasks.length) {
-        const task = newTasks[index++];
+      while (index < tasksToUpload.length) {
+        const task = tasksToUpload[index++];
         if (!task) break;
-        await startNextUpload(task);
+        await startNextUpload(task, {
+          silentEvents: true,
+          skipDuplicateCheck: batchCheckedAllFolders
+        });
+        const now = Date.now();
+        if (now - lastEmitAt >= 12000) {
+          lastEmitAt = now;
+          window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
+        }
       }
     };
 
-    const workers = Math.min(maxConcurrentFiles, newTasks.length);
+    const workers = Math.min(maxConcurrentFiles, tasksToUpload.length);
+    const workerPromises: Promise<void>[] = [];
     for (let i = 0; i < workers; i++) {
-      runNext();
+      workerPromises.push(runNext());
     }
+
+    await Promise.all(workerPromises);
+    window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
+    window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
   }, [startNextUpload]);
 
   const startDownload = useCallback(async (media: MediaItem, isShareToken?: string) => {

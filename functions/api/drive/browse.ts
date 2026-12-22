@@ -52,7 +52,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       SELECT f.id, f.name, f.parent_id, f.created_by, f.created_at, f.updated_at,
         (
           (SELECT COUNT(*) FROM drive_folders cf WHERE cf.parent_id = f.id AND cf.deleted_at IS NULL) +
-          (SELECT COUNT(*) FROM media m WHERE m.folder_id = f.id AND COALESCE(m.in_drive, 0) = 1 AND m.deleted_at IS NULL)
+          (SELECT COUNT(*) FROM media m WHERE m.folder_id = f.id AND m.in_drive = 1 AND m.deleted_at IS NULL)
         ) AS item_count
       FROM drive_folders f
       WHERE f.deleted_at IS NULL
@@ -84,7 +84,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
              CASE WHEN thumbnail_base64 IS NOT NULL AND thumbnail_base64 != '' THEN 1 ELSE 0 END AS has_thumbnail,
              COALESCE(uploaded_by, 'Malachi') AS uploaded_by
       FROM media
-      WHERE COALESCE(in_drive, 0) = 1 AND deleted_at IS NULL
+      WHERE in_drive = 1 AND deleted_at IS NULL
     `;
     const fileParams: any[] = [];
 

@@ -79,7 +79,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       }))
     };
 
-    return jsonResponse(stats, 200, corsHeaders);
+    const statsHeaders = new Headers(corsHeaders);
+    statsHeaders.set('Cache-Control', 'private, max-age=15');
+    return jsonResponse(stats, 200, statsHeaders);
   } catch (err: any) {
     return jsonResponse({ error: err.message || 'Failed to fetch storage stats' }, 500, corsHeaders);
   }

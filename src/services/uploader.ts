@@ -13,6 +13,7 @@ export interface UploadOptions {
   inDrive?: boolean;
   isDocument?: boolean;
   pacingDelayMs?: number;
+  skipDuplicateCheck?: boolean;
   onProgress?: (progress: {
     progressBytes: number;
     totalBytes: number;
@@ -33,6 +34,7 @@ export class UploadWorkerPool {
   private inDrive: boolean;
   private isDocument: boolean;
   private pacingDelayMs: number;
+  private skipDuplicateCheck: boolean;
   private uploadedBy: string;
   private concurrency: number;
   private totalChunks: number;
@@ -51,6 +53,7 @@ export class UploadWorkerPool {
     this.inDrive = !!options.inDrive;
     this.isDocument = !!options.isDocument;
     this.pacingDelayMs = options.pacingDelayMs ?? (this.inDrive ? 1500 : 0);
+    this.skipDuplicateCheck = !!options.skipDuplicateCheck;
     this.fingerprint = this.inDrive
       ? `drive_${this.folderId || 'root'}_${file.name}_${file.size}_${file.lastModified}`
       : `${file.name}_${file.size}_${file.lastModified}`;
@@ -104,10 +107,12 @@ export class UploadWorkerPool {
     this.isPaused = false;
     this.isCancelled = false;
 
-    // 1. Check duplicate
-    const isDuplicate = await this.checkDuplicate();
-    if (isDuplicate) {
-      return { mediaId: '', duplicate: true };
+    // 1. Check duplicate (unless already batch-checked)
+    if (!this.skipDuplicateCheck) {
+      const isDuplicate = await this.checkDuplicate();
+      if (isDuplicate) {
+        return { mediaId: '', duplicate: true };
+      }
     }
 
     // 2. Read already uploaded chunks from IndexedDB

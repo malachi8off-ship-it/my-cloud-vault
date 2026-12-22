@@ -109,6 +109,18 @@ export async function ensureDriveSchema(db: D1Database): Promise<void> {
       'CREATE INDEX IF NOT EXISTS idx_media_folder_name_size ON media(folder_id, file_name, file_size)'
     ).run();
     await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_media_folder_name_size_del ON media(folder_id, file_name, file_size, deleted_at)'
+    ).run();
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_media_drive_browse ON media(folder_id, in_drive, deleted_at)'
+    ).run();
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_media_name_size_del ON media(file_name, file_size, deleted_at)'
+    ).run();
+    await db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_drive_folders_lookup ON drive_folders(parent_id, name, deleted_at)'
+    ).run();
+    await db.prepare(
       'CREATE INDEX IF NOT EXISTS idx_media_deleted_at ON media(deleted_at)'
     ).run();
     await db.prepare(
@@ -138,16 +150,24 @@ export async function ensureDriveSchema(db: D1Database): Promise<void> {
   }
 }
 
+let lastPurgeCheckMemory = 0;
+let lastBackupCheckMemory = 0;
+
 /**
  * Opportunistically purge Trash items older than 30 days (at most once every 6 hours).
  */
 export async function purgeExpiredTrash(env: Env): Promise<void> {
   if (!env.DB) return;
 
+  const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+  const now = Date.now();
+  if (now - lastPurgeCheckMemory < SIX_HOURS_MS) {
+    return;
+  }
+  lastPurgeCheckMemory = now;
+
   try {
     await ensureDriveSchema(env.DB);
-    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
-    const now = Date.now();
 
     const setting = await env.DB.prepare(
       "SELECT value FROM app_settings WHERE key = 'last_trash_purge_at'"
@@ -203,13 +223,24 @@ export async function purgeExpiredTrash(env: Env): Promise<void> {
 export async function checkAndTriggerAutoBackup(env: Env): Promise<void> {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID || !env.DB) return;
 
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+  const now = Date.now();
+  if (now - lastBackupCheckMemory < ONE_HOUR_MS) {
+    return;
+  }
+  lastBackupCheckMemory = now;
+
   try {
     const setting = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'last_json_backup_at'").first<{ value: string }>();
     const lastBackupTime = setting ? parseInt(setting.value, 10) : 0;
-    const now = Date.now();
     const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
     if (now - lastBackupTime >= SEVEN_DAYS_MS) {
+      // Claim the backup timestamp immediately before exporting to prevent concurrent races
+      await env.DB.prepare(
+        "INSERT INTO app_settings (key, value) VALUES ('last_json_backup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      ).bind(String(now)).run();
+
       // Export full DB
       const albums = (await env.DB.prepare("SELECT * FROM albums").all()).results;
       const media = (await env.DB.prepare("SELECT * FROM media").all()).results;
@@ -233,10 +264,6 @@ export async function checkAndTriggerAutoBackup(env: Env): Promise<void> {
 
       const tg = new TelegramService(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
       await tg.sendJsonDocument(JSON.stringify(snapshot, null, 2), filename, caption);
-
-      await env.DB.prepare(
-        "INSERT INTO app_settings (key, value) VALUES ('last_json_backup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-      ).bind(String(now)).run();
     }
   } catch (err) {
     console.error('Auto backup check failed:', err);
