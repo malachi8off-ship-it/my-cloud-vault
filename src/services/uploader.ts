@@ -226,7 +226,21 @@ export class UploadWorkerPool {
   }
 
   /**
-   * Upload a single chunk with lazy slicing and HTTP 429 exponential backoff
+   * Sleep that exits early if upload is paused or cancelled
+   */
+  private async interruptibleSleep(ms: number): Promise<void> {
+    const step = 250;
+    let elapsed = 0;
+    while (elapsed < ms) {
+      if (this.isPaused || this.isCancelled) return;
+      const chunk = Math.min(step, ms - elapsed);
+      await new Promise(r => setTimeout(r, chunk));
+      elapsed += chunk;
+    }
+  }
+
+  /**
+   * Upload a single chunk with lazy slicing, 120s timeout, and HTTP 429 / 5xx exponential backoff
    */
   private async uploadSingleChunkWithBackoff(
     chunkIndex: number,
@@ -246,6 +260,11 @@ export class UploadWorkerPool {
 
       const controller = new AbortController();
       this.abortControllers.set(chunkIndex, controller);
+      let timedOut = false;
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 120_000);
 
       try {
         // Lazily slice only when about to upload to minimize memory retention
@@ -265,14 +284,16 @@ export class UploadWorkerPool {
           signal: controller.signal
         });
 
+        clearTimeout(timeoutId);
         this.abortControllers.delete(chunkIndex);
 
         if (res.status === 429) {
-          // Handle Telegram Rate Limit
+          // Handle Telegram Rate Limit safely (guard NaN and clamp to 1-60s)
           const retryHeader = res.headers.get('Retry-After');
-          const retryAfterSec = retryHeader ? parseInt(retryHeader, 10) : 5;
+          const parsed = retryHeader ? parseInt(retryHeader, 10) : 5;
+          const retryAfterSec = Number.isFinite(parsed) ? Math.min(Math.max(1, parsed), 60) : 5;
           const waitTime = (retryAfterSec * 1000) + Math.random() * 500;
-          await new Promise(r => setTimeout(r, waitTime));
+          await this.interruptibleSleep(waitTime);
           attempt++;
           continue;
         }
@@ -281,7 +302,7 @@ export class UploadWorkerPool {
           if (serverRetryCount < maxServerRetries) {
             const waitTime = 3000 * Math.pow(2, serverRetryCount) + Math.random() * 500; // 3s, 6s, 12s (+ jitter)
             serverRetryCount++;
-            await new Promise(r => setTimeout(r, waitTime));
+            await this.interruptibleSleep(waitTime);
             continue;
           }
         }
@@ -321,16 +342,18 @@ export class UploadWorkerPool {
         onSuccess(chunkMeta);
         return;
       } catch (err: any) {
+        clearTimeout(timeoutId);
         this.abortControllers.delete(chunkIndex);
-        if (err.name === 'AbortError') return;
+        if (err.name === 'AbortError' && !timedOut) return;
 
+        const message = timedOut ? 'Chunk upload timed out after 120s' : (err.message || 'Network error');
         attempt++;
         if (err.noRetry || attempt >= maxAttempts) {
-          throw new Error(`Chunk ${chunkIndex + 1}/${this.totalChunks} failed: ${err.message}`);
+          throw new Error(`Chunk ${chunkIndex + 1}/${this.totalChunks} failed: ${message}`);
         }
 
         // Exponential backoff with jitter
-        await new Promise(r => setTimeout(r, delayMs + Math.random() * 500));
+        await this.interruptibleSleep(delayMs + Math.random() * 500);
         delayMs *= 2;
       }
     }

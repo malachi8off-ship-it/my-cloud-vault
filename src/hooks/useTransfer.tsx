@@ -103,7 +103,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     if (!task.fileRef) return;
 
     const pool = new UploadWorkerPool(task.fileRef, task.targetAlbumId, {
-      concurrency: task.inDrive ? Math.min(concurrency, 2) : concurrency,
+      concurrency: task.inDrive ? 1 : concurrency,
       uploadedBy: task.uploadedBy,
       folderId: task.folderId,
       inDrive: task.inDrive,
