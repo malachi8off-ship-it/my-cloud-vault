@@ -237,6 +237,8 @@ export class UploadWorkerPool {
 
     let attempt = 0;
     const maxAttempts = 6;
+    let serverRetryCount = 0;
+    const maxServerRetries = 3;
     let delayMs = 1200;
 
     while (attempt < maxAttempts) {
@@ -275,6 +277,15 @@ export class UploadWorkerPool {
           continue;
         }
 
+        if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
+          if (serverRetryCount < maxServerRetries) {
+            const waitTime = 3000 * Math.pow(2, serverRetryCount) + Math.random() * 500; // 3s, 6s, 12s (+ jitter)
+            serverRetryCount++;
+            await new Promise(r => setTimeout(r, waitTime));
+            continue;
+          }
+        }
+
         if (!res.ok) {
           let errorMsg = `Server error HTTP ${res.status}`;
           try {
@@ -286,7 +297,11 @@ export class UploadWorkerPool {
             const text = await res.text().catch(() => '');
             if (text) errorMsg = text;
           }
-          throw new Error(errorMsg);
+          const err: any = new Error(errorMsg);
+          if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
+            err.noRetry = true;
+          }
+          throw err;
         }
 
         const data = await res.json() as any;
@@ -310,7 +325,7 @@ export class UploadWorkerPool {
         if (err.name === 'AbortError') return;
 
         attempt++;
-        if (attempt >= maxAttempts) {
+        if (err.noRetry || attempt >= maxAttempts) {
           throw new Error(`Chunk ${chunkIndex + 1}/${this.totalChunks} failed: ${err.message}`);
         }
 
