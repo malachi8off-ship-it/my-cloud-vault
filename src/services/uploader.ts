@@ -39,6 +39,7 @@ export class UploadWorkerPool {
   private concurrency: number;
   private totalChunks: number;
   private abortControllers: Map<number, AbortController> = new Map();
+  private commitAbortController: AbortController | null = null;
   private isPaused = false;
   private isCancelled = false;
   private onProgress?: UploadOptions['onProgress'];
@@ -100,6 +101,22 @@ export class UploadWorkerPool {
     }
   }
 
+  private async withTimeoutFallback<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((resolve) => {
+          timer = setTimeout(() => resolve(fallback), ms);
+        })
+      ]);
+    } catch {
+      return fallback;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /**
    * Start or resume the parallel chunk upload
    */
@@ -115,8 +132,12 @@ export class UploadWorkerPool {
       }
     }
 
-    // 2. Read already uploaded chunks from IndexedDB
-    const existingChunks = await IdbService.getUploadChunks(this.fingerprint);
+    // 2. Read already uploaded chunks from IndexedDB (with timeout safeguard)
+    const existingChunks = await this.withTimeoutFallback(
+      IdbService.getUploadChunks(this.fingerprint),
+      5000,
+      []
+    );
     const completedIndices = new Set(existingChunks.map(c => c.chunk_index));
     const completedChunksMap = new Map<number, StoredChunkMeta>();
     existingChunks.forEach(c => completedChunksMap.set(c.chunk_index, c));
@@ -140,14 +161,23 @@ export class UploadWorkerPool {
 
     // If all chunks already uploaded, commit directly
     if (pendingIndices.length === 0) {
-      const thumbnailResult = await generateThumbnail(this.file);
+      const thumbnailResult = await this.withTimeoutFallback(
+        generateThumbnail(this.file),
+        8000,
+        { base64: '', width: 0, height: 0 }
+      );
+      if (this.isCancelled) throw new Error('Upload cancelled by user');
       await this.commitMedia(Array.from(completedChunksMap.values()), thumbnailResult.base64);
-      await IdbService.clearUploadChunks(this.fingerprint);
+      await this.withTimeoutFallback(IdbService.clearUploadChunks(this.fingerprint), 4000, undefined);
       return { mediaId: this.mediaId };
     }
 
-    // 4. Generate thumbnail in parallel while upload starts
-    const thumbnailPromise = generateThumbnail(this.file);
+    // 4. Generate thumbnail in parallel while upload starts (guarded by 8s timeout on await)
+    const thumbnailPromise = this.withTimeoutFallback(
+      generateThumbnail(this.file),
+      8000,
+      { base64: '', width: 0, height: 0 }
+    );
 
     // 5. Worker pool execution with fail-fast error propagation
     let currentPendingIndex = 0;
@@ -215,12 +245,20 @@ export class UploadWorkerPool {
 
     // 6. Complete and commit
     const thumbnailResult = await thumbnailPromise;
+    if (this.isCancelled) {
+      await this.withTimeoutFallback(IdbService.clearUploadChunks(this.fingerprint), 4000, undefined);
+      throw new Error('Upload cancelled by user');
+    }
+    if (this.isPaused) {
+      return { mediaId: this.mediaId };
+    }
+
     const allChunksSorted = Array.from(completedChunksMap.values()).sort((a, b) => a.chunk_index - b.chunk_index);
 
     await this.commitMedia(allChunksSorted, thumbnailResult.base64);
 
-    // Clear IndexedDB cache for this file
-    await IdbService.clearUploadChunks(this.fingerprint);
+    // Clear IndexedDB cache for this file (non-blocking timeout safeguard)
+    await this.withTimeoutFallback(IdbService.clearUploadChunks(this.fingerprint), 4000, undefined);
 
     return { mediaId: this.mediaId };
   }
@@ -337,8 +375,8 @@ export class UploadWorkerPool {
           chunk_size: data.chunk_size || (endByte - startByte)
         };
 
-        // Persist chunk to IndexedDB
-        await IdbService.saveUploadChunk(this.fingerprint, chunkMeta);
+        // Persist chunk to IndexedDB (with timeout safeguard so IDB never deadlocks)
+        await this.withTimeoutFallback(IdbService.saveUploadChunk(this.fingerprint, chunkMeta), 4000, undefined);
         onSuccess(chunkMeta);
         return;
       } catch (err: any) {
@@ -360,33 +398,57 @@ export class UploadWorkerPool {
   }
 
   private async commitMedia(chunks: StoredChunkMeta[], thumbnailBase64?: string): Promise<void> {
-    const res = await ApiClient.fetchWithAuth('/api/media/complete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: this.mediaId,
-        album_id: this.albumId,
-        folder_id: this.inDrive ? this.folderId : null,
-        in_drive: this.inDrive ? 1 : 0,
-        is_document: this.isDocument ? 1 : 0,
-        folder_name: this.inDrive ? undefined : (this.albumId ? undefined : 'Manual Uploads'),
-        file_name: this.file.name,
-        mime_type: this.file.type || 'application/octet-stream',
-        file_size: this.file.size,
-        taken_at: this.file.lastModified || Date.now(),
-        thumbnail_base64: thumbnailBase64 || null,
-        uploaded_by: this.uploadedBy,
-        chunks
-      })
-    });
+    const controller = new AbortController();
+    this.commitAbortController = controller;
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 30_000);
 
-    if (!res.ok) {
-      let errorMsg = `Complete failed (HTTP ${res.status})`;
-      try {
-        const err = await res.json();
-        if (err && err.error) errorMsg = err.error;
-      } catch {}
-      throw new Error(errorMsg);
+    try {
+      const res = await ApiClient.fetchWithAuth('/api/media/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          id: this.mediaId,
+          album_id: this.albumId,
+          folder_id: this.inDrive ? this.folderId : null,
+          in_drive: this.inDrive ? 1 : 0,
+          is_document: this.isDocument ? 1 : 0,
+          folder_name: this.inDrive ? undefined : (this.albumId ? undefined : 'Manual Uploads'),
+          file_name: this.file.name,
+          mime_type: this.file.type || 'application/octet-stream',
+          file_size: this.file.size,
+          taken_at: this.file.lastModified || Date.now(),
+          thumbnail_base64: thumbnailBase64 || null,
+          uploaded_by: this.uploadedBy,
+          chunks
+        })
+      });
+
+      if (!res.ok) {
+        let errorMsg = `Complete failed (HTTP ${res.status})`;
+        try {
+          const err = await res.json();
+          if (err && err.error) errorMsg = err.error;
+        } catch {}
+        throw new Error(errorMsg);
+      }
+    } catch (err: any) {
+      if (err.name === 'AbortError') {
+        if (timedOut) {
+          throw new Error('Finalizing media commit timed out after 30s');
+        }
+        throw new Error('Upload cancelled by user');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+      if (this.commitAbortController === controller) {
+        this.commitAbortController = null;
+      }
     }
   }
 
@@ -418,6 +480,10 @@ export class UploadWorkerPool {
 
   pause(): void {
     this.isPaused = true;
+    if (this.commitAbortController) {
+      this.commitAbortController.abort();
+      this.commitAbortController = null;
+    }
     for (const ctrl of this.abortControllers.values()) {
       ctrl.abort();
     }
@@ -426,6 +492,10 @@ export class UploadWorkerPool {
 
   cancel(): void {
     this.isCancelled = true;
+    if (this.commitAbortController) {
+      this.commitAbortController.abort();
+      this.commitAbortController = null;
+    }
     for (const ctrl of this.abortControllers.values()) {
       ctrl.abort();
     }

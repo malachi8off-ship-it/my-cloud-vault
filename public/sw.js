@@ -33,6 +33,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
+  // Ignore non-http(s) schemes (e.g. chrome-extension://) to avoid Cache.put TypeError
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return;
+  }
+
   // Never cache API calls or dynamic routes
   if (url.pathname.startsWith('/api/') || event.request.method !== 'GET') {
     return;

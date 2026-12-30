@@ -61,6 +61,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
   const uploadPools = useRef<Map<string, UploadWorkerPool>>(new Map());
   const downloadPools = useRef<Map<string, DownloadWorkerPool>>(new Map());
   const driveBatchTokenRef = useRef<number>(0);
+  const cancelledIdsRef = useRef<Set<string>>(new Set());
 
   // Persist transfers to localStorage on changes (excluding non-serializable File refs)
   useEffect(() => {
@@ -298,10 +299,18 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
         if (batchToken !== driveBatchTokenRef.current) break;
         const task = tasksToUpload[index++];
         if (!task) break;
-        await startNextUpload(task, {
-          silentEvents: true,
-          skipDuplicateCheck: batchCheckedAllFolders
-        });
+        if (cancelledIdsRef.current.has(task.id)) {
+          cancelledIdsRef.current.delete(task.id);
+          continue;
+        }
+        try {
+          await startNextUpload(task, {
+            silentEvents: true,
+            skipDuplicateCheck: batchCheckedAllFolders
+          });
+        } catch (err) {
+          console.warn('Drive upload task failed cleanly:', err);
+        }
         if (batchToken !== driveBatchTokenRef.current) break;
         const now = Date.now();
         if (now - lastEmitAt >= 12000) {
@@ -486,6 +495,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
   }, [transfers, startNextUpload, startDownload]);
 
   const cancelTransfer = useCallback((id: string) => {
+    cancelledIdsRef.current.add(id);
     const uploadPool = uploadPools.current.get(id);
     if (uploadPool) {
       uploadPool.cancel();
@@ -497,6 +507,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       downloadPools.current.delete(id);
     }
     setTransfers(prev => prev.filter(t => t.id !== id));
+    IdbService.clearUploadChunks(id).catch(() => {});
   }, []);
 
   const cancelAllManualUploads = useCallback(async () => {
