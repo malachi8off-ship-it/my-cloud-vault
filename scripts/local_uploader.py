@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
+from requests.adapters import HTTPAdapter
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_cors import CORS
@@ -132,7 +133,11 @@ class TelegramDirectClient:
 
     def _session(self) -> requests.Session:
         if not hasattr(self._local, "session"):
-            self._local.session = requests.Session()
+            session = requests.Session()
+            adapter = HTTPAdapter(pool_connections=10, pool_maxsize=10)
+            session.mount("https://", adapter)
+            session.mount("http://", adapter)
+            self._local.session = session
         return self._local.session
 
     def upload_document_bytes(
@@ -140,20 +145,29 @@ class TelegramDirectClient:
         data: bytes,
         filename: str,
         caption: Optional[str] = None,
-        timeout: int = 180,
+        timeout: Tuple[int, int] = (20, 180),
     ) -> Dict[str, Any]:
         """Upload raw bytes to Telegram sendDocument with 429 & network backoff."""
         url = f"{self.base_url}/sendDocument"
         safe_name = re.sub(r'[/\\?%*:|"<>]', "_", filename or "chunk.bin")
+        size_mb = len(data) / (1024 * 1024)
+        max_attempts = len(RETRY_DELAYS) + 1
 
-        for attempt in range(len(RETRY_DELAYS) + 1):
+        for attempt in range(max_attempts):
+            started = time.monotonic()
             try:
+                print(
+                    f"[tg] Posting {safe_name} ({size_mb:.2f} MB) to api.telegram.org "
+                    f"(attempt {attempt + 1}/{max_attempts}, timeout={timeout[0]}s/{timeout[1]}s)...",
+                    flush=True,
+                )
                 files = {"document": (safe_name, io.BytesIO(data), "application/octet-stream")}
                 payload = {"chat_id": self.chat_id, "disable_notification": "true"}
                 if caption:
                     payload["caption"] = caption
 
                 resp = self._session().post(url, data=payload, files=files, timeout=timeout)
+                elapsed = time.monotonic() - started
 
                 if resp.status_code == 429:
                     retry_after = 5
@@ -165,37 +179,57 @@ class TelegramDirectClient:
                     if attempt >= len(RETRY_DELAYS):
                         raise RuntimeError(f"Telegram 429 rate limit persisted after {attempt} retries")
                     wait_s = max(retry_after, RETRY_DELAYS[attempt]) + random.uniform(0.2, 0.8)
-                    print(f"[429] Rate limited for {safe_name}, sleeping {wait_s:.1f}s (retry {attempt + 1}/{len(RETRY_DELAYS)})")
+                    print(
+                        f"[tg][429] Rate limited for {safe_name} after {elapsed:.1f}s, "
+                        f"sleeping {wait_s:.1f}s (retry {attempt + 1}/{len(RETRY_DELAYS)})",
+                        flush=True,
+                    )
                     time.sleep(wait_s)
                     continue
 
                 if resp.status_code >= 500:
+                    body_preview = resp.text[:300]
                     if attempt >= len(RETRY_DELAYS):
-                        raise RuntimeError(f"Telegram HTTP {resp.status_code}: {resp.text[:200]}")
+                        raise RuntimeError(f"Telegram HTTP {resp.status_code}: {body_preview}")
                     wait_s = RETRY_DELAYS[attempt] + random.uniform(0.2, 0.8)
-                    print(f"[{resp.status_code}] Telegram server error for {safe_name}, retrying in {wait_s:.1f}s")
+                    print(
+                        f"[tg][{resp.status_code}] Telegram server error for {safe_name} after {elapsed:.1f}s: "
+                        f"{body_preview} — retrying in {wait_s:.1f}s",
+                        flush=True,
+                    )
                     time.sleep(wait_s)
                     continue
 
-                res_json = resp.json()
+                try:
+                    res_json = resp.json()
+                except Exception as json_exc:
+                    raise RuntimeError(
+                        f"Telegram HTTP {resp.status_code} non-JSON response: {resp.text[:300]}"
+                    ) from json_exc
+
                 if not res_json.get("ok") or not res_json.get("result"):
                     desc = res_json.get("description", f"HTTP {resp.status_code}")
-                    raise RuntimeError(f"Telegram API Error: {desc}")
+                    err_code = res_json.get("error_code", resp.status_code)
+                    print(f"[tg][error] Telegram API rejected {safe_name} ({err_code}): {desc}", flush=True)
+                    raise RuntimeError(f"Telegram API Error ({err_code}): {desc}")
 
                 doc = res_json["result"].get("document")
                 if not doc or not doc.get("file_id"):
                     raise RuntimeError("Telegram response missing document.file_id")
 
+                print(f"[tg] OK {safe_name} in {elapsed:.1f}s (file_id={doc['file_id'][:16]}...)", flush=True)
                 return {
                     "telegram_file_id": doc["file_id"],
                     "telegram_message_id": res_json["result"].get("message_id", 0),
                     "chunk_size": doc.get("file_size") or len(data),
                 }
             except (requests.RequestException, TimeoutError) as exc:
+                elapsed = time.monotonic() - started
                 if attempt >= len(RETRY_DELAYS):
+                    print(f"[tg][fatal] Network error uploading {safe_name} after {elapsed:.1f}s: {exc}", flush=True)
                     raise RuntimeError(f"Network error uploading {safe_name}: {exc}") from exc
                 wait_s = RETRY_DELAYS[attempt] + random.uniform(0.2, 0.8)
-                print(f"[net] {exc} — retrying {safe_name} in {wait_s:.1f}s")
+                print(f"[tg][net] {exc} after {elapsed:.1f}s — retrying {safe_name} in {wait_s:.1f}s", flush=True)
                 time.sleep(wait_s)
 
         raise RuntimeError(f"Failed to upload {safe_name}")
@@ -548,6 +582,11 @@ def create_http_app(
         clean_name = re.sub(r'[/\\?%*:|"<>]', "_", file_name)
         part_name = f"{clean_name}.part{chunk_index}"
         caption = f"[CloudVault Chunk {chunk_index + 1}/{total_chunks}] {clean_name}"
+        print(
+            f"[http] /upload-chunk start: {clean_name} chunk {chunk_index + 1}/{total_chunks} "
+            f"({len(raw_bytes) / (1024 * 1024):.2f} MB)",
+            flush=True,
+        )
 
         try:
             result = tg.upload_document_bytes(raw_bytes, part_name, caption=caption)
@@ -565,11 +604,18 @@ def create_http_app(
                     "telegram_message_id": result["telegram_message_id"],
                     "chunk_size": len(raw_bytes),
                 })
+            print(f"[http] /upload-chunk done: {clean_name} chunk {chunk_index + 1}/{total_chunks}", flush=True)
             return jsonify(meta), 200
         except Exception as exc:
-            msg = str(exc)
+            msg = str(exc) or repr(exc)
             status = 429 if "429" in msg else 502
-            return jsonify({"error": msg}), status
+            print(f"[http] /upload-chunk FAILED ({status}) for {part_name}: {msg}", flush=True)
+            return jsonify({
+                "error": msg,
+                "detail": msg,
+                "chunk_index": chunk_index,
+                "file_name": clean_name,
+            }), status
 
     return app
 
