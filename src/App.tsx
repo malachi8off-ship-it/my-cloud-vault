@@ -24,11 +24,20 @@ import { DriveExplorer } from './components/DriveExplorer';
 import { TrashView } from './components/TrashView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
-import { LogOut, Sliders, Shield, Trash2, RotateCcw, X } from 'lucide-react';
+import { LogOut, Sliders, Shield, Trash2, RotateCcw, X, Cpu, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 
 function VaultApp() {
   const { isAuthenticated, loading: authLoading, login, logout } = useAuth();
-  const { queueUploads, queueBatchDownloads, concurrency, setConcurrency } = useTransfer();
+  const {
+    queueUploads,
+    queueBatchDownloads,
+    concurrency,
+    setConcurrency,
+    uploadEngine,
+    setUploadEngine,
+    localHelperConnected,
+    refreshLocalHelperStatus
+  } = useTransfer();
 
   // Navigation & Views
   const [currentTab, setCurrentTab] = useState<TabType>('photos');
@@ -479,6 +488,80 @@ function VaultApp() {
 
               {/* Disaster Recovery Backups */}
               <BackupSettings />
+
+              {/* Upload Engine Mode (Per-Browser) */}
+              <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600/20 text-emerald-400">
+                      <Cpu className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-white text-sm">Upload Engine</h3>
+                      <p className="text-xs text-slate-400">Stored per browser (other PCs & phones stay on Cloudflare Worker)</p>
+                    </div>
+                  </div>
+                  {uploadEngine === 'local' && (
+                    <div className="flex items-center gap-2">
+                      {localHelperConnected === true ? (
+                        <span className="flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-400">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Connected
+                        </span>
+                      ) : localHelperConnected === false ? (
+                        <span className="flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-400">
+                          <AlertCircle className="h-3.5 w-3.5" /> Not running
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-vault-800 border border-vault-750 px-2.5 py-1 text-xs text-slate-400">
+                          Checking...
+                        </span>
+                      )}
+                      <button
+                        onClick={() => refreshLocalHelperStatus()}
+                        className="p-1.5 rounded-lg bg-vault-850 hover:bg-vault-800 border border-vault-750 text-slate-300 transition-colors"
+                        title="Check local helper connection"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    onClick={() => setUploadEngine('cloudflare')}
+                    className={`text-left rounded-xl border p-3.5 transition-all ${
+                      uploadEngine === 'cloudflare'
+                        ? 'bg-blue-600/15 border-blue-500/60 text-white'
+                        : 'bg-vault-950 border-vault-850 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">Cloudflare Worker (8 MB, works everywhere)</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Default mode. Streams safely through Cloudflare Pages.</p>
+                  </button>
+
+                  <button
+                    onClick={() => setUploadEngine('local')}
+                    className={`text-left rounded-xl border p-3.5 transition-all ${
+                      uploadEngine === 'local'
+                        ? 'bg-emerald-600/15 border-emerald-500/60 text-white'
+                        : 'bg-vault-950 border-vault-850 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">Local Direct Helper (localhost:8765 — fast, zero Cloudflare RAM)</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Uploads 20 MB chunks directly from PC to Telegram. Auto-falls back if offline.</p>
+                  </button>
+                </div>
+
+                {uploadEngine === 'local' && (
+                  <div className="rounded-xl bg-vault-950 border border-vault-850 p-3 text-[11px] text-slate-400 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <span>Start helper on this PC: <code className="text-slate-200 font-mono">python scripts/local_uploader.py --server</code></span>
+                    {localHelperConnected === false && (
+                      <span className="text-amber-400">Offline right now — uploads will use Cloudflare Worker (8 MB) until started.</span>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Engine Concurrency Settings */}
               <div className="rounded-2xl bg-vault-900 border border-vault-800 p-5 space-y-4">

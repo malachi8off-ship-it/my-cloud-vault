@@ -39,6 +39,11 @@ android/app/src/main/assets/public
 .env.production.local
 .env.development.local
 
+# Local Python Uploader State
+upload_progress.json
+__pycache__/
+*.pyc
+
 # Android Signing & Local SDK Config
 *.keystore
 *.jks

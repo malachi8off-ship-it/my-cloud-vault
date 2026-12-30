@@ -4,11 +4,59 @@ import { IdbService } from './idb';
 import { generateThumbnail } from './thumbnail';
 import { StoredChunkMeta } from '../types';
 
-export const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB in bytes
+export const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB in bytes (Cloudflare Worker safe)
+export const LOCAL_CHUNK_SIZE = 20 * 1024 * 1024; // 20 MB in bytes (Local Direct Helper)
+export const LOCAL_HELPER_URL = 'http://localhost:8765';
+export type UploadEngineMode = 'cloudflare' | 'local';
+
+const UPLOAD_ENGINE_KEY = 'vault_upload_engine';
 const RETRY_DELAYS_MS = [3000, 6000, 12000, 20000]; // 4 retries with exponential backoff
+
+export function getStoredUploadEngine(): UploadEngineMode {
+  try {
+    return localStorage.getItem(UPLOAD_ENGINE_KEY) === 'local' ? 'local' : 'cloudflare';
+  } catch {
+    return 'cloudflare';
+  }
+}
+
+export function setStoredUploadEngine(mode: UploadEngineMode): void {
+  try {
+    localStorage.setItem(UPLOAD_ENGINE_KEY, mode);
+  } catch {}
+}
+
+export async function checkLocalHelperHealth(timeoutMs = 1500): Promise<{
+  connected: boolean;
+  chunkSizeMb?: number;
+  telegramConfigured?: boolean;
+}> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${LOCAL_HELPER_URL}/health`, {
+      method: 'GET',
+      signal: controller.signal
+    });
+    if (!res.ok) return { connected: false };
+    const data = await res.json().catch(() => null) as any;
+    if (!data || !data.ok) return { connected: false };
+    return {
+      connected: true,
+      chunkSizeMb: typeof data.chunk_size_mb === 'number' ? data.chunk_size_mb : 20,
+      telegramConfigured: data.telegram_configured !== false
+    };
+  } catch {
+    return { connected: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface UploadOptions {
   concurrency?: number; // 1 - 4 workers, default 3
+  uploadEngine?: UploadEngineMode;
+  chunkSize?: number;
   uploadedBy?: string;
   folderId?: string | null;
   inDrive?: boolean;
@@ -46,6 +94,8 @@ export class UploadWorkerPool {
   private skipDuplicateCheck: boolean;
   private uploadedBy: string;
   private concurrency: number;
+  private uploadEngine: UploadEngineMode;
+  private chunkSize: number;
   private totalChunks: number;
   private abortControllers: Map<number, AbortController> = new Map();
   private commitAbortController: AbortController | null = null;
@@ -74,7 +124,9 @@ export class UploadWorkerPool {
     this.concurrency = this.inDrive
       ? Math.max(1, Math.min(options.concurrency || 1, 2))
       : Math.max(1, Math.min(options.concurrency || 3, 4));
-    this.totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    this.uploadEngine = options.uploadEngine || 'cloudflare';
+    this.chunkSize = options.chunkSize || (this.uploadEngine === 'local' ? LOCAL_CHUNK_SIZE : CHUNK_SIZE);
+    this.totalChunks = Math.max(1, Math.ceil(file.size / this.chunkSize));
     this.onProgress = options.onProgress;
     this.onRetry = options.onRetry;
   }
@@ -159,8 +211,11 @@ export class UploadWorkerPool {
       5000,
       []
     );
-    // Discard stale partial chunks if they were created under a larger CHUNK_SIZE (e.g. legacy 19 MB)
-    if (existingChunks.some(c => c.chunk_size > CHUNK_SIZE)) {
+    // Discard stale partial chunks if they were created under a different chunkSize (e.g. switching 8 MB <-> 20 MB)
+    const hasMismatchedChunkSize = existingChunks.some(
+      (c) => c.chunk_size > this.chunkSize || (c.chunk_index < this.totalChunks - 1 && c.chunk_size !== this.chunkSize)
+    );
+    if (hasMismatchedChunkSize) {
       await this.withTimeoutFallback(IdbService.clearUploadChunks(this.fingerprint), 4000, undefined);
       existingChunks = [];
     }
@@ -325,8 +380,8 @@ export class UploadWorkerPool {
     chunkIndex: number,
     onSuccess: (meta: StoredChunkMeta) => void
   ): Promise<void> {
-    const startByte = chunkIndex * CHUNK_SIZE;
-    const endByte = Math.min(this.file.size, startByte + CHUNK_SIZE);
+    const startByte = chunkIndex * this.chunkSize;
+    const endByte = Math.min(this.file.size, startByte + this.chunkSize);
 
     let retryCount = 0;
     const maxRetries = RETRY_DELAYS_MS.length; // 4 retries
@@ -353,12 +408,21 @@ export class UploadWorkerPool {
         formData.append('file_name', this.file.name);
         formData.append('chunk_index', String(chunkIndex));
         formData.append('total_chunks', String(this.totalChunks));
+        if (this.uploadEngine === 'local') {
+          formData.append('fingerprint', this.fingerprint);
+        }
 
-        const res = await ApiClient.fetchWithAuth('/api/media/chunk', {
-          method: 'POST',
-          body: formData,
-          signal: controller.signal
-        });
+        const res = this.uploadEngine === 'local'
+          ? await fetch(`${LOCAL_HELPER_URL}/upload-chunk`, {
+              method: 'POST',
+              body: formData,
+              signal: controller.signal
+            })
+          : await ApiClient.fetchWithAuth('/api/media/chunk', {
+              method: 'POST',
+              body: formData,
+              signal: controller.signal
+            });
 
         clearTimeout(timeoutId);
         this.abortControllers.delete(chunkIndex);

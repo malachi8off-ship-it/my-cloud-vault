@@ -1,6 +1,14 @@
 import React, { createContext, useContext, useState, useRef, useCallback, useEffect } from 'react';
 import { TransferTask, MediaItem } from '../types';
-import { UploadWorkerPool, CHUNK_SIZE } from '../services/uploader';
+import {
+  UploadWorkerPool,
+  CHUNK_SIZE,
+  LOCAL_CHUNK_SIZE,
+  UploadEngineMode,
+  getStoredUploadEngine,
+  setStoredUploadEngine,
+  checkLocalHelperHealth
+} from '../services/uploader';
 import { DownloadWorkerPool } from '../services/downloader';
 import { ApiClient } from '../services/api';
 import { IdbService } from '../services/idb';
@@ -17,6 +25,10 @@ interface TransferContextType {
   setIsDrawerOpen: (open: boolean) => void;
   concurrency: number;
   setConcurrency: (val: number) => void;
+  uploadEngine: UploadEngineMode;
+  setUploadEngine: (mode: UploadEngineMode) => void;
+  localHelperConnected: boolean | null;
+  refreshLocalHelperStatus: () => Promise<boolean>;
   queueUploads: (files: File[], targetAlbumId?: string | null, uploadedBy?: string) => void;
   queueDriveUploads: (items: DriveUploadItem[], uploadedBy?: string) => void;
   startDownload: (media: MediaItem, isShareToken?: string) => void;
@@ -57,6 +69,9 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     const saved = localStorage.getItem('vault_concurrency');
     return saved ? parseInt(saved, 10) : 3;
   });
+  const [uploadEngine, setUploadEngineState] = useState<UploadEngineMode>(() => getStoredUploadEngine());
+  const [localHelperConnected, setLocalHelperConnected] = useState<boolean | null>(null);
+  const uploadEngineRef = useRef<UploadEngineMode>(uploadEngine);
 
   const uploadPools = useRef<Map<string, UploadWorkerPool>>(new Map());
   const downloadPools = useRef<Map<string, DownloadWorkerPool>>(new Map());
@@ -102,6 +117,30 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     setTransfers(prev => prev.map(t => (t.id === id ? { ...t, ...updates } : t)));
   }, []);
 
+  const refreshLocalHelperStatus = useCallback(async (): Promise<boolean> => {
+    const health = await checkLocalHelperHealth(1500);
+    const ok = !!(health.connected && health.telegramConfigured !== false);
+    setLocalHelperConnected(ok);
+    return ok;
+  }, []);
+
+  const setUploadEngine = useCallback((mode: UploadEngineMode) => {
+    uploadEngineRef.current = mode;
+    setUploadEngineState(mode);
+    setStoredUploadEngine(mode);
+    if (mode === 'local') {
+      refreshLocalHelperStatus();
+    } else {
+      setLocalHelperConnected(null);
+    }
+  }, [refreshLocalHelperStatus]);
+
+  useEffect(() => {
+    if (uploadEngine === 'local') {
+      refreshLocalHelperStatus();
+    }
+  }, [uploadEngine, refreshLocalHelperStatus]);
+
   const startNextUpload = useCallback(async (
     task: TransferTask,
     opts?: { silentEvents?: boolean; skipDuplicateCheck?: boolean }
@@ -109,8 +148,23 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     if (!task.fileRef) return;
     if (pausedIdsRef.current.has(task.id) || cancelledIdsRef.current.has(task.id)) return;
 
+    let activeEngine: UploadEngineMode = 'cloudflare';
+    let activeChunkSize = CHUNK_SIZE;
+    if (uploadEngineRef.current === 'local') {
+      const health = await checkLocalHelperHealth(1200);
+      const ok = !!(health.connected && health.telegramConfigured !== false);
+      setLocalHelperConnected(ok);
+      if (ok) {
+        activeEngine = 'local';
+        activeChunkSize = (health.chunkSizeMb || 20) * 1024 * 1024 || LOCAL_CHUNK_SIZE;
+      }
+    }
+
+    const expectedTotalChunks = Math.max(1, Math.ceil(task.fileRef.size / activeChunkSize));
     const pool = new UploadWorkerPool(task.fileRef, task.targetAlbumId, {
       concurrency: concurrencyRef.current,
+      uploadEngine: activeEngine,
+      chunkSize: activeChunkSize,
       uploadedBy: task.uploadedBy,
       folderId: task.folderId,
       inDrive: task.inDrive,
@@ -142,7 +196,12 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     });
 
     uploadPools.current.set(task.id, pool);
-    updateTask(task.id, { status: 'running', error: undefined, retryStatus: undefined });
+    updateTask(task.id, {
+      status: 'running',
+      totalChunks: expectedTotalChunks,
+      error: undefined,
+      retryStatus: undefined
+    });
 
     try {
       const res = await pool.start();
@@ -647,6 +706,10 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       setIsDrawerOpen,
       concurrency,
       setConcurrency,
+      uploadEngine,
+      setUploadEngine,
+      localHelperConnected,
+      refreshLocalHelperStatus,
       queueUploads,
       queueDriveUploads,
       startDownload,
