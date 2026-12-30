@@ -3,6 +3,7 @@ import { TransferTask, MediaItem } from '../types';
 import { UploadWorkerPool, CHUNK_SIZE } from '../services/uploader';
 import { DownloadWorkerPool } from '../services/downloader';
 import { ApiClient } from '../services/api';
+import { IdbService } from '../services/idb';
 
 export interface DriveUploadItem {
   file: File;
@@ -23,6 +24,7 @@ interface TransferContextType {
   pauseTransfer: (id: string) => void;
   resumeTransfer: (id: string) => void;
   cancelTransfer: (id: string) => void;
+  cancelAllManualUploads: () => Promise<void>;
   clearCompleted: () => void;
   totalActiveCount: number;
   aggregateSpeed: number; // Bytes per sec
@@ -58,6 +60,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
 
   const uploadPools = useRef<Map<string, UploadWorkerPool>>(new Map());
   const downloadPools = useRef<Map<string, DownloadWorkerPool>>(new Map());
+  const driveBatchTokenRef = useRef<number>(0);
 
   // Persist transfers to localStorage on changes (excluding non-serializable File refs)
   useEffect(() => {
@@ -288,15 +291,18 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     let index = 0;
     let lastEmitAt = Date.now();
     const maxConcurrentFiles = 2;
+    const batchToken = driveBatchTokenRef.current;
 
     const runNext = async () => {
       while (index < tasksToUpload.length) {
+        if (batchToken !== driveBatchTokenRef.current) break;
         const task = tasksToUpload[index++];
         if (!task) break;
         await startNextUpload(task, {
           silentEvents: true,
           skipDuplicateCheck: batchCheckedAllFolders
         });
+        if (batchToken !== driveBatchTokenRef.current) break;
         const now = Date.now();
         if (now - lastEmitAt >= 12000) {
           lastEmitAt = now;
@@ -493,6 +499,27 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     setTransfers(prev => prev.filter(t => t.id !== id));
   }, []);
 
+  const cancelAllManualUploads = useCallback(async () => {
+    // 1. Signal any active bulk Drive upload loops to stop picking up new files
+    driveBatchTokenRef.current += 1;
+
+    // 2. Abort all in-flight fetch requests cleanly across all active upload pools
+    for (const pool of uploadPools.current.values()) {
+      pool.cancel();
+    }
+    uploadPools.current.clear();
+
+    // 3. Remove all manual upload items from React state (and localStorage via effect)
+    setTransfers(prev => prev.filter(t => t.type !== 'upload'));
+
+    // 4. Clear all persisted partial chunk metadata from IndexedDB
+    try {
+      await IdbService.clearAllUploadChunks();
+    } catch (e) {
+      console.warn('Failed to clear IndexedDB upload chunks:', e);
+    }
+  }, []);
+
   const clearCompleted = useCallback(() => {
     setTransfers(prev => prev.filter(t => t.status !== 'completed'));
   }, []);
@@ -514,6 +541,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       pauseTransfer,
       resumeTransfer,
       cancelTransfer,
+      cancelAllManualUploads,
       clearCompleted,
       totalActiveCount,
       aggregateSpeed

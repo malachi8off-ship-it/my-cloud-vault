@@ -32,9 +32,12 @@ export const TransfersTab: React.FC = () => {
     pauseTransfer,
     resumeTransfer,
     cancelTransfer,
+    cancelAllManualUploads,
     clearCompleted,
     aggregateSpeed
   } = useTransfer();
+
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const [activeTabSection, setActiveTabSection] = useState<'all' | 'uploads' | 'sync' | 'downloads'>('all');
   const [liveSync, setLiveSync] = useState<LiveSyncProgress>({
@@ -110,7 +113,7 @@ export const TransfersTab: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 self-end md:self-center">
+        <div className="flex flex-wrap items-center gap-2 self-end md:self-center">
           {aggregateSpeed > 0 && (
             <div className="rounded-xl bg-vault-950 border border-vault-850 px-3 py-1.5 text-xs font-mono text-blue-400 flex items-center gap-1.5">
               <RotateCw className="h-3 w-3 animate-spin text-blue-400" />
@@ -125,6 +128,36 @@ export const TransfersTab: React.FC = () => {
               <Trash2 className="h-3.5 w-3.5" />
               <span>Clear Inactive</span>
             </button>
+          )}
+          {manualUploads.length > 0 && (
+            confirmClearAll ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={async () => {
+                    await cancelAllManualUploads();
+                    setConfirmClearAll(false);
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Confirm Clear All?</span>
+                </button>
+                <button
+                  onClick={() => setConfirmClearAll(false)}
+                  className="rounded-xl bg-vault-800 hover:bg-vault-750 px-2.5 py-1.5 text-xs text-slate-300 transition-colors"
+                >
+                  Keep
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmClearAll(true)}
+                className="flex items-center gap-1.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/30 px-3 py-1.5 text-xs font-semibold text-red-400 transition-colors"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Cancel &amp; Clear All</span>
+              </button>
+            )
           )}
         </div>
       </div>

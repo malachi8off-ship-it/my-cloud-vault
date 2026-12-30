@@ -106,6 +106,14 @@ export class IdbService {
   }
 
   /**
+   * Clear all persisted upload chunks across all files
+   */
+  static async clearAllUploadChunks(): Promise<void> {
+    const db = await getDb();
+    await db.clear('upload_chunks');
+  }
+
+  /**
    * Save a downloaded chunk buffer
    */
   static async saveDownloadChunk(mediaId: string, chunk_index: number, data: ArrayBuffer): Promise<void> {

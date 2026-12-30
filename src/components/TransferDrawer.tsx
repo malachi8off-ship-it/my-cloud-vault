@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   X,
   Play,
@@ -33,12 +33,17 @@ export const TransferDrawer: React.FC = () => {
     pauseTransfer,
     resumeTransfer,
     cancelTransfer,
+    cancelAllManualUploads,
     clearCompleted,
     aggregateSpeed,
     totalActiveCount
   } = useTransfer();
 
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
   if (!isDrawerOpen) return null;
+
+  const hasManualUploads = transfers.some(t => t.type === 'upload');
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
@@ -71,6 +76,26 @@ export const TransferDrawer: React.FC = () => {
               >
                 Clear Done
               </button>
+            )}
+            {hasManualUploads && (
+              confirmClearAll ? (
+                <button
+                  onClick={async () => {
+                    await cancelAllManualUploads();
+                    setConfirmClearAll(false);
+                  }}
+                  className="text-[11px] font-semibold text-white px-2 py-1 rounded bg-red-600 hover:bg-red-500"
+                >
+                  Confirm Clear?
+                </button>
+              ) : (
+                <button
+                  onClick={() => setConfirmClearAll(true)}
+                  className="text-[11px] font-semibold text-red-400 hover:text-red-300 px-2 py-1 rounded bg-red-500/10 border border-red-500/30"
+                >
+                  Cancel All
+                </button>
+              )
             )}
             <button
               onClick={() => setIsDrawerOpen(false)}
