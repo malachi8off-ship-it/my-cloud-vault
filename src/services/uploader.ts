@@ -1,10 +1,11 @@
-// Parallel Resumable Upload Engine (19 MB Chunking for Files > 2 GB)
+// Parallel Resumable Upload Engine (8 MB Chunking for Cloudflare Worker RAM safety)
 import { ApiClient } from './api';
 import { IdbService } from './idb';
 import { generateThumbnail } from './thumbnail';
 import { StoredChunkMeta } from '../types';
 
-export const CHUNK_SIZE = 19 * 1024 * 1024; // 19 MB in bytes
+export const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB in bytes
+const RETRY_DELAYS_MS = [3000, 6000, 12000, 20000]; // 4 retries with exponential backoff
 
 export interface UploadOptions {
   concurrency?: number; // 1 - 4 workers, default 3
@@ -21,6 +22,14 @@ export interface UploadOptions {
     completedChunks: number;
     totalChunks: number;
     percentage: number;
+  }) => void;
+  onRetry?: (info: {
+    chunkIndex: number;
+    totalChunks: number;
+    attempt: number;
+    maxAttempts: number;
+    delayMs: number;
+    reason: string;
   }) => void;
   onDuplicateSkipped?: () => void;
 }
@@ -43,6 +52,7 @@ export class UploadWorkerPool {
   private isPaused = false;
   private isCancelled = false;
   private onProgress?: UploadOptions['onProgress'];
+  private onRetry?: UploadOptions['onRetry'];
 
   // Speed calculation
   private lastProgressBytes = 0;
@@ -62,10 +72,19 @@ export class UploadWorkerPool {
     this.albumId = albumId;
     this.uploadedBy = options.uploadedBy || 'Malachi';
     this.concurrency = this.inDrive
-      ? Math.max(1, Math.min(options.concurrency || 2, 2))
+      ? Math.max(1, Math.min(options.concurrency || 1, 2))
       : Math.max(1, Math.min(options.concurrency || 3, 4));
     this.totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
     this.onProgress = options.onProgress;
+    this.onRetry = options.onRetry;
+  }
+
+  getPaused(): boolean {
+    return this.isPaused;
+  }
+
+  getCancelled(): boolean {
+    return this.isCancelled;
   }
 
   getFingerprint(): string {
@@ -120,24 +139,31 @@ export class UploadWorkerPool {
   /**
    * Start or resume the parallel chunk upload
    */
-  async start(): Promise<{ mediaId: string; duplicate?: boolean }> {
+  async start(): Promise<{ mediaId: string; duplicate?: boolean; paused?: boolean; committed?: boolean }> {
     this.isPaused = false;
     this.isCancelled = false;
 
     // 1. Check duplicate (unless already batch-checked)
     if (!this.skipDuplicateCheck) {
       const isDuplicate = await this.checkDuplicate();
+      if (this.isCancelled) throw new Error('Upload cancelled by user');
+      if (this.isPaused) return { mediaId: '', paused: true, committed: false };
       if (isDuplicate) {
         return { mediaId: '', duplicate: true };
       }
     }
 
     // 2. Read already uploaded chunks from IndexedDB (with timeout safeguard)
-    const existingChunks = await this.withTimeoutFallback(
+    let existingChunks = await this.withTimeoutFallback(
       IdbService.getUploadChunks(this.fingerprint),
       5000,
       []
     );
+    // Discard stale partial chunks if they were created under a larger CHUNK_SIZE (e.g. legacy 19 MB)
+    if (existingChunks.some(c => c.chunk_size > CHUNK_SIZE)) {
+      await this.withTimeoutFallback(IdbService.clearUploadChunks(this.fingerprint), 4000, undefined);
+      existingChunks = [];
+    }
     const completedIndices = new Set(existingChunks.map(c => c.chunk_index));
     const completedChunksMap = new Map<number, StoredChunkMeta>();
     existingChunks.forEach(c => completedChunksMap.set(c.chunk_index, c));
@@ -167,9 +193,17 @@ export class UploadWorkerPool {
         { base64: '', width: 0, height: 0 }
       );
       if (this.isCancelled) throw new Error('Upload cancelled by user');
-      await this.commitMedia(Array.from(completedChunksMap.values()), thumbnailResult.base64);
+      if (this.isPaused) return { mediaId: '', paused: true, committed: false };
+      try {
+        await this.commitMedia(Array.from(completedChunksMap.values()), thumbnailResult.base64);
+      } catch (err: any) {
+        if (this.isPaused || err.message === 'Upload paused by user') {
+          return { mediaId: '', paused: true, committed: false };
+        }
+        throw err;
+      }
       await this.withTimeoutFallback(IdbService.clearUploadChunks(this.fingerprint), 4000, undefined);
-      return { mediaId: this.mediaId };
+      return { mediaId: this.mediaId, committed: true };
     }
 
     // 4. Generate thumbnail in parallel while upload starts (guarded by 8s timeout on await)
@@ -235,7 +269,7 @@ export class UploadWorkerPool {
     }
 
     if (this.isPaused) {
-      return { mediaId: this.mediaId };
+      return { mediaId: '', paused: true, committed: false };
     }
 
     // Verify all chunks are done
@@ -250,17 +284,24 @@ export class UploadWorkerPool {
       throw new Error('Upload cancelled by user');
     }
     if (this.isPaused) {
-      return { mediaId: this.mediaId };
+      return { mediaId: '', paused: true, committed: false };
     }
 
     const allChunksSorted = Array.from(completedChunksMap.values()).sort((a, b) => a.chunk_index - b.chunk_index);
 
-    await this.commitMedia(allChunksSorted, thumbnailResult.base64);
+    try {
+      await this.commitMedia(allChunksSorted, thumbnailResult.base64);
+    } catch (err: any) {
+      if (this.isPaused || err.message === 'Upload paused by user') {
+        return { mediaId: '', paused: true, committed: false };
+      }
+      throw err;
+    }
 
     // Clear IndexedDB cache for this file (non-blocking timeout safeguard)
     await this.withTimeoutFallback(IdbService.clearUploadChunks(this.fingerprint), 4000, undefined);
 
-    return { mediaId: this.mediaId };
+    return { mediaId: this.mediaId, committed: true };
   }
 
   /**
@@ -278,7 +319,7 @@ export class UploadWorkerPool {
   }
 
   /**
-   * Upload a single chunk with lazy slicing, 120s timeout, and HTTP 429 / 5xx exponential backoff
+   * Upload a single chunk with lazy slicing, 120s timeout, and HTTP 429 / 5xx / network exponential backoff (up to 4 retries)
    */
   private async uploadSingleChunkWithBackoff(
     chunkIndex: number,
@@ -287,13 +328,10 @@ export class UploadWorkerPool {
     const startByte = chunkIndex * CHUNK_SIZE;
     const endByte = Math.min(this.file.size, startByte + CHUNK_SIZE);
 
-    let attempt = 0;
-    const maxAttempts = 6;
-    let serverRetryCount = 0;
-    const maxServerRetries = 3;
-    let delayMs = 1200;
+    let retryCount = 0;
+    const maxRetries = RETRY_DELAYS_MS.length; // 4 retries
 
-    while (attempt < maxAttempts) {
+    while (retryCount <= maxRetries) {
       if (this.isPaused || this.isCancelled) return;
 
       const controller = new AbortController();
@@ -326,20 +364,39 @@ export class UploadWorkerPool {
         this.abortControllers.delete(chunkIndex);
 
         if (res.status === 429) {
-          // Handle Telegram Rate Limit safely (guard NaN and clamp to 1-60s)
+          if (retryCount >= maxRetries) {
+            throw new Error(`Chunk ${chunkIndex + 1}/${this.totalChunks} failed: HTTP 429 rate limited after ${maxRetries} retries`);
+          }
+          retryCount++;
           const retryHeader = res.headers.get('Retry-After');
-          const parsed = retryHeader ? parseInt(retryHeader, 10) : 5;
-          const retryAfterSec = Number.isFinite(parsed) ? Math.min(Math.max(1, parsed), 60) : 5;
-          const waitTime = (retryAfterSec * 1000) + Math.random() * 500;
+          const parsed = retryHeader ? parseInt(retryHeader, 10) : 0;
+          const headerMs = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 60) * 1000 : 0;
+          const baseDelay = RETRY_DELAYS_MS[retryCount - 1] ?? 20000;
+          const waitTime = Math.max(headerMs, baseDelay) + Math.random() * 500;
+          this.onRetry?.({
+            chunkIndex,
+            totalChunks: this.totalChunks,
+            attempt: retryCount,
+            maxAttempts: maxRetries,
+            delayMs: waitTime,
+            reason: 'HTTP 429 Rate Limit'
+          });
           await this.interruptibleSleep(waitTime);
-          attempt++;
           continue;
         }
 
         if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
-          if (serverRetryCount < maxServerRetries) {
-            const waitTime = 3000 * Math.pow(2, serverRetryCount) + Math.random() * 500; // 3s, 6s, 12s (+ jitter)
-            serverRetryCount++;
+          if (retryCount < maxRetries) {
+            retryCount++;
+            const waitTime = (RETRY_DELAYS_MS[retryCount - 1] ?? 20000) + Math.random() * 500;
+            this.onRetry?.({
+              chunkIndex,
+              totalChunks: this.totalChunks,
+              attempt: retryCount,
+              maxAttempts: maxRetries,
+              delayMs: waitTime,
+              reason: `HTTP ${res.status}`
+            });
             await this.interruptibleSleep(waitTime);
             continue;
           }
@@ -357,9 +414,7 @@ export class UploadWorkerPool {
             if (text) errorMsg = text;
           }
           const err: any = new Error(errorMsg);
-          if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
-            err.noRetry = true;
-          }
+          err.noRetry = true;
           throw err;
         }
 
@@ -383,16 +438,24 @@ export class UploadWorkerPool {
         clearTimeout(timeoutId);
         this.abortControllers.delete(chunkIndex);
         if (err.name === 'AbortError' && !timedOut) return;
+        if (this.isPaused || this.isCancelled) return;
 
         const message = timedOut ? 'Chunk upload timed out after 120s' : (err.message || 'Network error');
-        attempt++;
-        if (err.noRetry || attempt >= maxAttempts) {
+        if (err.noRetry || retryCount >= maxRetries) {
           throw new Error(`Chunk ${chunkIndex + 1}/${this.totalChunks} failed: ${message}`);
         }
 
-        // Exponential backoff with jitter
-        await this.interruptibleSleep(delayMs + Math.random() * 500);
-        delayMs *= 2;
+        retryCount++;
+        const waitTime = (RETRY_DELAYS_MS[retryCount - 1] ?? 20000) + Math.random() * 500;
+        this.onRetry?.({
+          chunkIndex,
+          totalChunks: this.totalChunks,
+          attempt: retryCount,
+          maxAttempts: maxRetries,
+          delayMs: waitTime,
+          reason: timedOut ? 'Timeout' : 'Network error'
+        });
+        await this.interruptibleSleep(waitTime);
       }
     }
   }
@@ -436,10 +499,18 @@ export class UploadWorkerPool {
         } catch {}
         throw new Error(errorMsg);
       }
+
+      const data = await res.json().catch(() => null) as any;
+      if (!data || data.success === false) {
+        throw new Error(data?.error || 'Complete endpoint did not confirm success');
+      }
     } catch (err: any) {
       if (err.name === 'AbortError') {
         if (timedOut) {
           throw new Error('Finalizing media commit timed out after 30s');
+        }
+        if (this.isPaused) {
+          throw new Error('Upload paused by user');
         }
         throw new Error('Upload cancelled by user');
       }

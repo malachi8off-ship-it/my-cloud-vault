@@ -29,7 +29,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       }, 400, corsHeaders);
     }
 
-    let formData: FormData;
+    let formData: FormData | null;
     try {
       formData = await request.formData();
     } catch (formErr: any) {
@@ -46,10 +46,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }
 
     const fileBlob = file as Blob;
+    if (fileBlob.size === 0) {
+      return jsonResponse({
+        error: 'Received empty 0-byte chunk payload'
+      }, 400, corsHeaders);
+    }
+
     const rawFileName = (formData.get('file_name') as string) || (file as any).name || 'chunk.bin';
     const cleanFileName = rawFileName.replace(/[/\\?%*:|"<>]/g, '_');
     const chunkIndexStr = formData.get('chunk_index') as string;
     const totalChunksStr = formData.get('total_chunks') as string;
+    // Release FormData wrapper reference promptly to minimize Worker memory retention
+    formData = null;
 
     const chunkIndex = parseInt(chunkIndexStr || '0', 10);
     const totalChunks = parseInt(totalChunksStr || '1', 10);
@@ -77,8 +85,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }
 
     console.error('Error in /api/media/chunk:', err);
+    const statusCode = typeof err.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
     return jsonResponse({
-      error: err.message || 'Chunk upload failed due to an internal server error'
-    }, 500, corsHeaders);
+      error: err.message || 'Chunk upload failed due to an internal server error',
+      ...(err.status ? { upstream_status: err.status } : {})
+    }, statusCode, corsHeaders);
   }
 };

@@ -243,7 +243,11 @@ const TransferItemCard: React.FC<TransferItemCardProps> = ({ task, onPause, onRe
                 <AlertCircle className="h-3 w-3" /> {task.error || 'Failed'}
               </span>
             ) : task.status === 'paused' ? (
-              <span className="text-amber-400">Paused</span>
+              <span className="text-amber-400 flex items-center gap-1">
+                <Pause className="h-3 w-3" /> Paused
+              </span>
+            ) : task.retryStatus ? (
+              <span className="text-amber-400">{task.retryStatus}</span>
             ) : (
               <span>
                 {formatBytes(task.progressBytes)} / {formatBytes(task.totalBytes)} ({percent}%)

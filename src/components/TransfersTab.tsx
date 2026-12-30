@@ -366,6 +366,11 @@ export const TransfersTab: React.FC = () => {
                             <AlertCircle className="h-3.5 w-3.5" /> Error
                           </span>
                         )}
+                        {task.status === 'paused' && (
+                          <span className="flex items-center gap-1 rounded bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-xs text-amber-400">
+                            <Pause className="h-3.5 w-3.5" /> Paused
+                          </span>
+                        )}
                         {task.status === 'running' && (
                           <button
                             onClick={() => pauseTransfer(task.id)}
@@ -402,11 +407,17 @@ export const TransfersTab: React.FC = () => {
                             ? 'bg-emerald-500'
                             : task.status === 'error'
                             ? 'bg-red-500'
+                            : task.status === 'paused'
+                            ? 'bg-amber-500'
                             : 'bg-blue-500'
                         }`}
                         style={{ width: `${percent}%` }}
                       />
                     </div>
+
+                    {task.retryStatus && task.status === 'running' && (
+                      <p className="text-[11px] text-amber-400/90 leading-tight">{task.retryStatus}</p>
+                    )}
 
                     {task.error && (
                       <p className="text-[11px] text-red-400/90 leading-tight">{task.error}</p>

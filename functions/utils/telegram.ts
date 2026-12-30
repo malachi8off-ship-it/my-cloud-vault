@@ -35,7 +35,7 @@ export class TelegramService {
     caption?: string
   ): Promise<TelegramUploadResult> {
     const safeFileName = fileName && fileName.trim() ? fileName.trim() : 'chunk.bin';
-    const formData = new FormData();
+    let formData: FormData | null = new FormData();
     formData.append('chat_id', this.chatId);
     formData.append('disable_notification', 'true');
     // Explicitly pass fileName parameter so Telegram receives a valid file part
@@ -51,7 +51,12 @@ export class TelegramService {
         body: formData
       });
     } catch (networkErr: any) {
-      throw new Error(`Failed to connect to Telegram Bot API: ${networkErr.message || 'Network error'}`);
+      formData = null;
+      const err: any = new Error(`Failed to connect to Telegram Bot API: ${networkErr.message || 'Network error'}`);
+      err.status = 502;
+      throw err;
+    } finally {
+      formData = null;
     }
 
     if (response.status === 429) {
@@ -67,12 +72,18 @@ export class TelegramService {
     try {
       data = await response.json();
     } catch {
-      throw new Error(`Telegram sendDocument returned invalid non-JSON response (HTTP ${response.status})`);
+      const err: any = new Error(`Telegram sendDocument returned invalid non-JSON response (HTTP ${response.status})`);
+      err.status = response.status >= 500 ? response.status : 502;
+      throw err;
     }
 
     if (!data.ok || !data.result) {
       const desc = data.description || `HTTP ${response.status} from Telegram`;
-      throw new Error(`Telegram API Error: ${desc}`);
+      const err: any = new Error(`Telegram API Error: ${desc}`);
+      if (response.status >= 400) {
+        err.status = response.status;
+      }
+      throw err;
     }
 
     const doc = data.result.document;

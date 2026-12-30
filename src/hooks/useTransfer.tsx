@@ -62,6 +62,14 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
   const downloadPools = useRef<Map<string, DownloadWorkerPool>>(new Map());
   const driveBatchTokenRef = useRef<number>(0);
   const cancelledIdsRef = useRef<Set<string>>(new Set());
+  const pausedIdsRef = useRef<Set<string>>(new Set());
+  const activeUploadIdsRef = useRef<Set<string>>(new Set());
+  const concurrencyRef = useRef<number>(concurrency);
+  const pendingUploadQueueRef = useRef<Array<{
+    task: TransferTask;
+    opts?: { silentEvents?: boolean; skipDuplicateCheck?: boolean };
+    onSettled?: () => void;
+  }>>([]);
 
   // Persist transfers to localStorage on changes (excluding non-serializable File refs)
   useEffect(() => {
@@ -75,12 +83,6 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       console.warn('Failed to save transfers to localStorage', e);
     }
   }, [transfers]);
-
-  const setConcurrency = (val: number) => {
-    const clamped = Math.max(1, Math.min(val, 4));
-    setConcurrencyState(clamped);
-    localStorage.setItem('vault_concurrency', String(clamped));
-  };
 
   // Online / Offline recovery
   useEffect(() => {
@@ -105,9 +107,10 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     opts?: { silentEvents?: boolean; skipDuplicateCheck?: boolean }
   ) => {
     if (!task.fileRef) return;
+    if (pausedIdsRef.current.has(task.id) || cancelledIdsRef.current.has(task.id)) return;
 
     const pool = new UploadWorkerPool(task.fileRef, task.targetAlbumId, {
-      concurrency: task.inDrive ? 1 : concurrency,
+      concurrency: concurrencyRef.current,
       uploadedBy: task.uploadedBy,
       folderId: task.folderId,
       inDrive: task.inDrive,
@@ -115,32 +118,54 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
       pacingDelayMs: task.inDrive ? 1500 : 0,
       skipDuplicateCheck: opts?.skipDuplicateCheck,
       onProgress: (p) => {
+        if (pool.getPaused() || pool.getCancelled() || pausedIdsRef.current.has(task.id) || cancelledIdsRef.current.has(task.id)) {
+          return;
+        }
         updateTask(task.id, {
           progressBytes: p.progressBytes,
           speedBytesPerSec: p.speedBytesPerSec,
           completedChunks: p.completedChunks,
+          retryStatus: undefined,
           status: 'running'
+        });
+      },
+      onRetry: (info) => {
+        if (pool.getPaused() || pool.getCancelled() || pausedIdsRef.current.has(task.id) || cancelledIdsRef.current.has(task.id)) {
+          return;
+        }
+        const delaySec = Math.max(1, Math.round(info.delayMs / 1000));
+        updateTask(task.id, {
+          retryStatus: `Retrying chunk ${info.chunkIndex + 1}/${info.totalChunks} (attempt ${info.attempt}/${info.maxAttempts} in ${delaySec}s — ${info.reason})`,
+          speedBytesPerSec: 0
         });
       }
     });
 
     uploadPools.current.set(task.id, pool);
-    updateTask(task.id, { status: 'running' });
+    updateTask(task.id, { status: 'running', error: undefined, retryStatus: undefined });
 
     try {
       const res = await pool.start();
-      if (res.duplicate) {
+      if (res.paused || pausedIdsRef.current.has(task.id)) {
+        updateTask(task.id, {
+          status: 'paused',
+          speedBytesPerSec: 0,
+          retryStatus: undefined
+        });
+      } else if (res.duplicate) {
         updateTask(task.id, {
           status: 'completed',
           progressBytes: task.totalBytes,
           speedBytesPerSec: 0,
+          retryStatus: undefined,
           error: 'Duplicate: already backed up'
         });
-      } else {
+      } else if (res.committed) {
         updateTask(task.id, {
           status: 'completed',
           progressBytes: task.totalBytes,
-          speedBytesPerSec: 0
+          speedBytesPerSec: 0,
+          retryStatus: undefined
         });
         if (!opts?.silentEvents) {
           window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
@@ -148,19 +173,71 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
             window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
           }
         }
+      } else {
+        updateTask(task.id, {
+          status: 'paused',
+          speedBytesPerSec: 0,
+          retryStatus: undefined
+        });
       }
     } catch (err: any) {
-      if (err.message !== 'Upload cancelled by user') {
+      if (pausedIdsRef.current.has(task.id) || err.message === 'Upload paused by user') {
+        updateTask(task.id, {
+          status: 'paused',
+          speedBytesPerSec: 0,
+          retryStatus: undefined
+        });
+      } else if (err.message !== 'Upload cancelled by user') {
         updateTask(task.id, {
           status: 'error',
           error: err.message,
+          retryStatus: undefined,
           speedBytesPerSec: 0
         });
       }
     } finally {
       uploadPools.current.delete(task.id);
     }
-  }, [concurrency, updateTask]);
+  }, [updateTask]);
+
+  const pumpUploadQueue = useCallback(() => {
+    const maxWorkers = Math.max(1, concurrencyRef.current);
+    while (activeUploadIdsRef.current.size < maxWorkers && pendingUploadQueueRef.current.length > 0) {
+      const next = pendingUploadQueueRef.current.shift();
+      if (!next) break;
+      const { task, opts, onSettled } = next;
+
+      if (cancelledIdsRef.current.has(task.id)) {
+        cancelledIdsRef.current.delete(task.id);
+        onSettled?.();
+        continue;
+      }
+      if (pausedIdsRef.current.has(task.id) || activeUploadIdsRef.current.has(task.id)) {
+        onSettled?.();
+        continue;
+      }
+
+      // Reserve worker slot synchronously before awaiting
+      activeUploadIdsRef.current.add(task.id);
+      startNextUpload(task, opts)
+        .catch((err) => {
+          console.warn('Upload task failed cleanly:', err);
+        })
+        .finally(() => {
+          activeUploadIdsRef.current.delete(task.id);
+          onSettled?.();
+          pumpUploadQueue();
+        });
+    }
+  }, [startNextUpload]);
+
+  const setConcurrency = useCallback((val: number) => {
+    const clamped = Math.max(1, Math.min(val, 4));
+    concurrencyRef.current = clamped;
+    setConcurrencyState(clamped);
+    localStorage.setItem('vault_concurrency', String(clamped));
+    pumpUploadQueue();
+  }, [pumpUploadQueue]);
 
   const queueUploads = useCallback((files: File[], targetAlbumId: string | null = null, uploadedBy: string = 'Malachi') => {
     if (files.length === 0) return;
@@ -168,6 +245,8 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     const newTasks: TransferTask[] = files.map(file => {
       const id = `${file.name}_${file.size}_${file.lastModified}`;
       const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      cancelledIdsRef.current.delete(id);
+      pausedIdsRef.current.delete(id);
       return {
         id,
         type: 'upload',
@@ -194,10 +273,18 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
 
     setIsDrawerOpen(true);
 
-    newTasks.forEach(task => {
-      startNextUpload(task);
-    });
-  }, [startNextUpload]);
+    const queuedOrActive = new Set([
+      ...activeUploadIdsRef.current,
+      ...pendingUploadQueueRef.current.map(q => q.task.id)
+    ]);
+    for (const task of newTasks) {
+      if (!queuedOrActive.has(task.id)) {
+        pendingUploadQueueRef.current.push({ task });
+        queuedOrActive.add(task.id);
+      }
+    }
+    pumpUploadQueue();
+  }, [pumpUploadQueue]);
 
   const queueDriveUploads = useCallback(async (items: DriveUploadItem[], uploadedBy: string = 'Malachi') => {
     if (items.length === 0) return;
@@ -287,49 +374,48 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
 
     if (tasksToUpload.length === 0) return;
 
-    // 2. Run Drive bulk uploads with bounded concurrency (2 files at a time)
-    // and throttled refresh events (at most once every 12s + once at batch end)
-    let index = 0;
+    // 2. Enqueue Drive bulk uploads into the shared concurrency-bounded scheduler
+    // and throttle refresh events (at most once every 12s + once at batch end)
+    let remainingInBatch = tasksToUpload.length;
     let lastEmitAt = Date.now();
-    const maxConcurrentFiles = 2;
     const batchToken = driveBatchTokenRef.current;
 
-    const runNext = async () => {
-      while (index < tasksToUpload.length) {
-        if (batchToken !== driveBatchTokenRef.current) break;
-        const task = tasksToUpload[index++];
-        if (!task) break;
-        if (cancelledIdsRef.current.has(task.id)) {
-          cancelledIdsRef.current.delete(task.id);
-          continue;
-        }
-        try {
-          await startNextUpload(task, {
-            silentEvents: true,
-            skipDuplicateCheck: batchCheckedAllFolders
-          });
-        } catch (err) {
-          console.warn('Drive upload task failed cleanly:', err);
-        }
-        if (batchToken !== driveBatchTokenRef.current) break;
-        const now = Date.now();
-        if (now - lastEmitAt >= 12000) {
-          lastEmitAt = now;
-          window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
-        }
-      }
-    };
+    const queuedOrActive = new Set([
+      ...activeUploadIdsRef.current,
+      ...pendingUploadQueueRef.current.map(q => q.task.id)
+    ]);
 
-    const workers = Math.min(maxConcurrentFiles, tasksToUpload.length);
-    const workerPromises: Promise<void>[] = [];
-    for (let i = 0; i < workers; i++) {
-      workerPromises.push(runNext());
+    for (const task of tasksToUpload) {
+      cancelledIdsRef.current.delete(task.id);
+      pausedIdsRef.current.delete(task.id);
+      if (queuedOrActive.has(task.id)) {
+        remainingInBatch--;
+        continue;
+      }
+      queuedOrActive.add(task.id);
+      pendingUploadQueueRef.current.push({
+        task,
+        opts: {
+          silentEvents: true,
+          skipDuplicateCheck: batchCheckedAllFolders
+        },
+        onSettled: () => {
+          remainingInBatch--;
+          if (batchToken !== driveBatchTokenRef.current) return;
+          const now = Date.now();
+          if (remainingInBatch <= 0) {
+            window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
+            window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
+          } else if (now - lastEmitAt >= 12000) {
+            lastEmitAt = now;
+            window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
+          }
+        }
+      });
     }
 
-    await Promise.all(workerPromises);
-    window.dispatchEvent(new CustomEvent('vault-drive-uploaded'));
-    window.dispatchEvent(new CustomEvent('vault-media-uploaded'));
-  }, [startNextUpload]);
+    pumpUploadQueue();
+  }, [pumpUploadQueue]);
 
   const startDownload = useCallback(async (media: MediaItem, isShareToken?: string) => {
     const id = `dl_${media.id}`;
@@ -472,6 +558,8 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
   }, [updateTask]);
 
   const pauseTransfer = useCallback((id: string) => {
+    pausedIdsRef.current.add(id);
+    pendingUploadQueueRef.current = pendingUploadQueueRef.current.filter(q => q.task.id !== id);
     const uploadPool = uploadPools.current.get(id);
     if (uploadPool) {
       uploadPool.pause();
@@ -480,7 +568,7 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     if (dlPool) {
       dlPool.pause();
     }
-    updateTask(id, { status: 'paused', speedBytesPerSec: 0 });
+    updateTask(id, { status: 'paused', speedBytesPerSec: 0, retryStatus: undefined });
   }, [updateTask]);
 
   const resumeTransfer = useCallback((id: string) => {
@@ -488,14 +576,25 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
     if (!task) return;
 
     if (task.type === 'upload' && task.fileRef) {
-      startNextUpload(task);
+      pausedIdsRef.current.delete(id);
+      cancelledIdsRef.current.delete(id);
+      updateTask(id, { status: 'queued', error: undefined, retryStatus: undefined });
+      const alreadyQueuedOrActive =
+        activeUploadIdsRef.current.has(id) ||
+        pendingUploadQueueRef.current.some(q => q.task.id === id);
+      if (!alreadyQueuedOrActive) {
+        pendingUploadQueueRef.current.push({ task });
+      }
+      pumpUploadQueue();
     } else if (task.type === 'download' && task.mediaRef) {
       startDownload(task.mediaRef);
     }
-  }, [transfers, startNextUpload, startDownload]);
+  }, [transfers, pumpUploadQueue, updateTask, startDownload]);
 
   const cancelTransfer = useCallback((id: string) => {
     cancelledIdsRef.current.add(id);
+    pausedIdsRef.current.delete(id);
+    pendingUploadQueueRef.current = pendingUploadQueueRef.current.filter(q => q.task.id !== id);
     const uploadPool = uploadPools.current.get(id);
     if (uploadPool) {
       uploadPool.cancel();
@@ -513,12 +612,15 @@ export function TransferProvider({ children }: { children: React.ReactNode }) {
   const cancelAllManualUploads = useCallback(async () => {
     // 1. Signal any active bulk Drive upload loops to stop picking up new files
     driveBatchTokenRef.current += 1;
+    pendingUploadQueueRef.current = [];
+    pausedIdsRef.current.clear();
 
     // 2. Abort all in-flight fetch requests cleanly across all active upload pools
     for (const pool of uploadPools.current.values()) {
       pool.cancel();
     }
     uploadPools.current.clear();
+    activeUploadIdsRef.current.clear();
 
     // 3. Remove all manual upload items from React state (and localStorage via effect)
     setTransfers(prev => prev.filter(t => t.type !== 'upload'));

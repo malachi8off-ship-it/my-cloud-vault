@@ -77,6 +77,7 @@ export interface TransferTask {
   totalBytes: number;
   speedBytesPerSec: number;
   error?: string;
+  retryStatus?: string;
   totalChunks: number;
   completedChunks: number;
   fileRef?: File; // for uploads
