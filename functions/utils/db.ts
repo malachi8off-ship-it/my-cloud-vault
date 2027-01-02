@@ -58,6 +58,7 @@ export interface ShareLinkRecord {
   token: string;
   media_id: string | null;
   folder_id?: string | null;
+  title?: string | null;
   created_at: number;
   expires_at: number | null;
   views_count: number;
@@ -86,6 +87,17 @@ export async function ensureDriveSchema(db: D1Database): Promise<void> {
 
     await db.prepare('CREATE INDEX IF NOT EXISTS idx_drive_folders_parent ON drive_folders(parent_id)').run();
 
+    await db.prepare(`
+      CREATE TABLE IF NOT EXISTS share_items (
+        token TEXT NOT NULL,
+        media_id TEXT NOT NULL,
+        sort_order INTEGER DEFAULT 0,
+        PRIMARY KEY (token, media_id)
+      )
+    `).run();
+
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_share_items_token ON share_items(token)').run();
+
     const alterStatements = [
       'ALTER TABLE media ADD COLUMN folder_id TEXT NULL',
       'ALTER TABLE media ADD COLUMN in_drive INTEGER DEFAULT 0',
@@ -94,7 +106,8 @@ export async function ensureDriveSchema(db: D1Database): Promise<void> {
       'ALTER TABLE media ADD COLUMN deleted_by TEXT NULL',
       'ALTER TABLE drive_folders ADD COLUMN deleted_at TEXT NULL',
       'ALTER TABLE drive_folders ADD COLUMN deleted_by TEXT NULL',
-      'ALTER TABLE share_links ADD COLUMN folder_id TEXT NULL'
+      'ALTER TABLE share_links ADD COLUMN folder_id TEXT NULL',
+      'ALTER TABLE shares ADD COLUMN title TEXT NULL'
     ];
 
     for (const sql of alterStatements) {

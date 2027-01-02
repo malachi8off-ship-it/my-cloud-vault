@@ -23,6 +23,31 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       return new Response(access.error || 'Access denied', { status: access.status || 403, headers: corsHeaders });
     }
 
+    const url = new URL(request.url);
+    if (url.searchParams.get('thumb') === '1') {
+      const thumbRow = await env.DB.prepare(
+        'SELECT thumbnail_base64 FROM media WHERE id = ? AND deleted_at IS NULL'
+      ).bind(mediaId).first<{ thumbnail_base64: string | null }>();
+
+      if (!thumbRow || !thumbRow.thumbnail_base64) {
+        return new Response('Thumbnail not found', { status: 404, headers: corsHeaders });
+      }
+
+      const matches = thumbRow.thumbnail_base64.match(/^data:([A-Za-z0-9-+\/]+);base64,(.+)$/);
+      if (!matches || matches.length !== 3) {
+        return new Response('Invalid thumbnail format', { status: 500, headers: corsHeaders });
+      }
+
+      const binaryStr = atob(matches[2]);
+      const bytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+      }
+      corsHeaders.set('Content-Type', matches[1] || 'image/jpeg');
+      corsHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+      return new Response(bytes.buffer, { status: 200, headers: corsHeaders });
+    }
+
     const media = await env.DB.prepare(
       'SELECT id, file_name, mime_type, file_size FROM media WHERE id = ?'
     ).bind(mediaId).first<MediaRecord>();

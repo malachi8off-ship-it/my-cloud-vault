@@ -4,7 +4,7 @@ export async function findShareByToken(db: D1Database, token: string): Promise<{
   await ensureDriveSchema(db);
 
   const share = await db.prepare(
-    'SELECT token, media_id, folder_id, created_at, expires_at, views_count FROM shares WHERE token = ?'
+    'SELECT token, media_id, folder_id, title, created_at, expires_at, views_count FROM shares WHERE token = ?'
   ).bind(token).first<ShareLinkRecord>();
 
   if (share) {
@@ -78,6 +78,13 @@ export async function verifyShareAccessToMedia(
     if (allowed) {
       return { valid: true };
     }
+  }
+
+  const itemMatch = await db.prepare(
+    'SELECT 1 FROM share_items WHERE token = ? AND media_id = ? LIMIT 1'
+  ).bind(token, mediaId).first();
+  if (itemMatch) {
+    return { valid: true };
   }
 
   return { valid: false, status: 403, error: 'Access denied' };

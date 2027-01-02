@@ -138,7 +138,7 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token }) => {
     );
   }
 
-  if (error || (!data?.media && data?.type !== 'folder')) {
+  if (error || (!data?.media && data?.type !== 'folder' && data?.type !== 'collection')) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-vault-950 p-4">
         <div className="max-w-md w-full rounded-2xl bg-vault-900 border border-vault-800 p-8 text-center shadow-2xl">
@@ -154,6 +154,189 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token }) => {
             Go to CloudVault
           </a>
         </div>
+      </div>
+    );
+  }
+
+  // Multi-item Collection Share View
+  if (data.type === 'collection') {
+    const files = Array.isArray(data.files) ? data.files : [];
+    const totalBytes = files.reduce((acc: number, f: any) => acc + (Number(f.file_size) || 0), 0);
+
+    const handleDownloadAll = async () => {
+      if (downloading || files.length === 0) return;
+      setDownloading(true);
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const fileItem = files[i];
+          setDownloadProgress(Math.round(((i + 1) / files.length) * 100));
+          await handleDownloadFile(fileItem);
+          await new Promise(r => setTimeout(r, 400));
+        }
+      } finally {
+        setDownloading(false);
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-vault-950 text-slate-100 flex flex-col justify-between">
+        <header className="border-b border-vault-850 bg-vault-900/50 backdrop-blur-md px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600/20 text-blue-500">
+              <Layers className="h-5 w-5" />
+            </div>
+            <div>
+              <span className="font-bold tracking-tight text-white block leading-tight">
+                {data.title || `${files.length} Shared Items`}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {files.length} files • {formatBytes(totalBytes)}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs text-slate-400">
+            <span className="flex items-center gap-1">
+              <Eye className="h-3.5 w-3.5" />
+              <span>{data.views_count} views</span>
+            </span>
+            {data.expires_at && (
+              <span className="flex items-center gap-1 text-amber-400">
+                <Clock className="h-3.5 w-3.5" />
+                <span>Expires {new Date(data.expires_at).toLocaleDateString()}</span>
+              </span>
+            )}
+            <button
+              onClick={handleDownloadAll}
+              disabled={downloading || files.length === 0}
+              className="flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-white transition-colors"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{downloading ? `Downloading (${downloadProgress}%)` : `Download All (${files.length})`}</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-6xl mx-auto w-full p-4 sm:p-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+            {files.map((file: any) => {
+              const mime = (file.mime_type || '').toLowerCase();
+              const isVid = mime.startsWith('video/');
+              const isImg = mime.startsWith('image/');
+              const thumbUrl = file.has_thumbnail
+                ? ApiClient.getFullUrl(`/api/shares/${token}/stream/${file.id}?thumb=1`)
+                : null;
+
+              return (
+                <div
+                  key={file.id}
+                  className="group relative rounded-xl bg-vault-900 border border-vault-800 overflow-hidden flex flex-col"
+                >
+                  <button
+                    onClick={() => setPreviewItem(file)}
+                    className="relative aspect-square w-full bg-vault-950 overflow-hidden flex items-center justify-center"
+                  >
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={file.file_name}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-1 text-slate-500">
+                        {isVid ? <Film className="h-8 w-8 text-blue-400" /> : isImg ? <ImageIcon className="h-8 w-8" /> : <FileText className="h-8 w-8" />}
+                      </div>
+                    )}
+                    {isVid && (
+                      <span className="absolute top-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white flex items-center gap-1">
+                        <Film className="h-3 w-3 text-blue-400" /> Video
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="p-2.5 flex items-center justify-between gap-2 bg-vault-900">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-100 truncate">{file.file_name}</p>
+                      <p className="text-[10px] text-slate-400">{formatBytes(file.file_size)}</p>
+                    </div>
+                    <button
+                      onClick={() => handleDownloadFile(file)}
+                      className="p-1.5 rounded-lg bg-vault-800 hover:bg-blue-600 text-slate-300 hover:text-white transition-colors shrink-0"
+                      title="Download"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </main>
+
+        {previewItem && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-md p-4">
+            <div className="relative w-full max-w-4xl rounded-2xl bg-vault-900 border border-vault-800 overflow-hidden shadow-2xl">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-vault-850">
+                <h3 className="text-sm font-semibold text-white truncate pr-4">{previewItem.file_name}</h3>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleDownloadFile(previewItem)}
+                    className="flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download</span>
+                  </button>
+                  <button
+                    onClick={() => setPreviewItem(null)}
+                    className="p-1.5 rounded-lg bg-vault-800 text-slate-300 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 bg-black/60 flex items-center justify-center min-h-[300px] max-h-[75vh] overflow-auto">
+                {previewItem.mime_type?.toLowerCase().startsWith('video/') ? (
+                  <video
+                    src={ApiClient.getFullUrl(`/api/shares/${token}/stream/${previewItem.id}`)}
+                    controls
+                    autoPlay
+                    playsInline
+                    preload="metadata"
+                    className="max-h-[68vh] w-full object-contain rounded-lg"
+                  />
+                ) : previewItem.mime_type?.toLowerCase().startsWith('image/') ? (
+                  <img
+                    src={ApiClient.getFullUrl(`/api/shares/${token}/stream/${previewItem.id}`)}
+                    alt={previewItem.file_name}
+                    className="max-h-[68vh] object-contain rounded-lg"
+                  />
+                ) : (previewItem.mime_type?.toLowerCase() === 'application/pdf' || previewItem.file_name.toLowerCase().endsWith('.pdf')) ? (
+                  <iframe
+                    src={ApiClient.getFullUrl(`/api/shares/${token}/stream/${previewItem.id}`)}
+                    className="w-full h-[68vh] rounded-lg bg-white"
+                    title={previewItem.file_name}
+                  />
+                ) : previewText !== null ? (
+                  <pre className="w-full max-h-[68vh] overflow-auto rounded-lg bg-vault-950 p-4 text-xs font-mono text-slate-200 whitespace-pre-wrap">
+                    {previewText}
+                  </pre>
+                ) : (
+                  <div className="text-center text-slate-400 space-y-2 py-12">
+                    <FileText className="h-12 w-12 mx-auto text-slate-500" />
+                    <p className="text-sm">Preview not available for this file type.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <footer className="py-4 text-center text-[11px] text-slate-600">
+          Powered by CloudVault • Unlimited Telegram-Backed Cloud
+        </footer>
       </div>
     );
   }

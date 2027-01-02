@@ -1,27 +1,32 @@
 import React, { useState, useEffect } from 'react';
-import { X, Share2, Copy, Check, Clock, Trash2, ExternalLink, Folder } from 'lucide-react';
+import { X, Share2, Copy, Check, Clock, Trash2, ExternalLink, Folder, Layers } from 'lucide-react';
 import { MediaItem, DriveFolder, ShareLink } from '../types';
-import { ApiClient } from '../services/api';
+import { ApiClient, API_BASE_URL } from '../services/api';
 
 interface ShareModalProps {
   media?: MediaItem | null;
   folder?: DriveFolder | null;
+  mediaIds?: string[] | null;
+  collectionTitle?: string;
   onClose: () => void;
 }
 
-export const ShareModal: React.FC<ShareModalProps> = ({ media, folder, onClose }) => {
+export const ShareModal: React.FC<ShareModalProps> = ({ media, folder, mediaIds, collectionTitle, onClose }) => {
   const [duration, setDuration] = useState<'1h' | '24h' | '7d' | '30d' | 'never'>('24h');
   const [loading, setLoading] = useState(false);
   const [generatedLink, setGeneratedLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [activeShares, setActiveShares] = useState<ShareLink[]>([]);
 
-  const targetId = folder ? folder.id : media?.id;
-  const targetName = folder ? folder.name : (media?.file_name || 'Item');
-  const isFolder = !!folder;
+  const isCollection = Array.isArray(mediaIds) && mediaIds.length > 0;
+  const targetId = isCollection ? 'collection' : (folder ? folder.id : media?.id);
+  const targetName = isCollection
+    ? (collectionTitle || `${mediaIds!.length} Selected Items`)
+    : (folder ? folder.name : (media?.file_name || 'Item'));
+  const isFolder = !!folder && !isCollection;
 
   const loadActiveShares = async () => {
-    if (!targetId) return;
+    if (!targetId || isCollection) return;
     try {
       const query = isFolder ? `folder_id=${encodeURIComponent(targetId)}` : `media_id=${encodeURIComponent(targetId)}`;
       const res = await ApiClient.fetchWithAuth(`/api/shares?${query}`);
@@ -34,26 +39,29 @@ export const ShareModal: React.FC<ShareModalProps> = ({ media, folder, onClose }
 
   useEffect(() => {
     loadActiveShares();
-  }, [targetId, isFolder]);
+  }, [targetId, isFolder, isCollection]);
 
   const handleCreate = async () => {
     if (!targetId) return;
     setLoading(true);
     try {
+      const payload = isCollection
+        ? { media_ids: mediaIds, title: targetName, duration }
+        : { ...(isFolder ? { folder_id: targetId } : { media_id: targetId }), duration };
       const res = await ApiClient.fetchWithAuth('/api/shares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(isFolder ? { folder_id: targetId } : { media_id: targetId }),
-          duration
-        })
+        body: JSON.stringify(payload)
       });
 
       if (res.ok) {
         const data = await res.json() as any;
-        const fullUrl = `${window.location.origin}/s/${data.token}`;
+        const shareOrigin = API_BASE_URL || window.location.origin;
+        const fullUrl = `${shareOrigin}/s/${data.token}`;
         setGeneratedLink(fullUrl);
-        await loadActiveShares();
+        if (!isCollection) {
+          await loadActiveShares();
+        }
       }
     } finally {
       setLoading(false);
@@ -81,9 +89,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({ media, folder, onClose }
       <div className="w-full max-w-md rounded-2xl bg-vault-900 border border-vault-800 p-6 shadow-2xl">
         <div className="flex items-center justify-between pb-3 border-b border-vault-850">
           <div className="flex items-center gap-2">
-            {isFolder ? <Folder className="h-5 w-5 text-blue-500" /> : <Share2 className="h-5 w-5 text-blue-500" />}
+            {isCollection ? (
+              <Layers className="h-5 w-5 text-blue-500" />
+            ) : isFolder ? (
+              <Folder className="h-5 w-5 text-blue-500" />
+            ) : (
+              <Share2 className="h-5 w-5 text-blue-500" />
+            )}
             <h3 className="font-semibold text-white text-base">
-              {isFolder ? 'Share Folder' : 'Share File'}
+              {isCollection ? `Share ${mediaIds!.length} Items` : isFolder ? 'Share Folder' : 'Share File'}
             </h3>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white">
@@ -94,7 +108,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({ media, folder, onClose }
         <div className="mt-4">
           <p className="text-xs text-slate-300 truncate font-medium">{targetName}</p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            {isFolder
+            {isCollection
+              ? `Create one public link containing all ${mediaIds!.length} selected files. Anyone with this link can view and download them without logging in.`
+              : isFolder
               ? 'Create a public folder link. Recipients can browse subfolders, preview files, and download.'
               : 'Create an unlisted public link. Anyone with this link can view or download the file until it expires.'}
           </p>

@@ -54,14 +54,19 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const body = await request.json().catch(() => ({})) as {
       media_id?: string | null;
       folder_id?: string | null;
+      media_ids?: string[] | null;
+      title?: string | null;
       duration?: string;
     };
 
     const mediaId = body.media_id ? body.media_id.trim() : null;
     const folderId = body.folder_id && body.folder_id !== 'root' ? body.folder_id.trim() : null;
+    const rawMediaIds = Array.isArray(body.media_ids)
+      ? Array.from(new Set(body.media_ids.map(id => String(id).trim()).filter(Boolean)))
+      : [];
 
-    if (!mediaId && !folderId) {
-      return jsonResponse({ error: 'Either media_id or folder_id is required' }, 400, corsHeaders);
+    if (!mediaId && !folderId && rawMediaIds.length === 0) {
+      return jsonResponse({ error: 'media_id, folder_id, or media_ids is required' }, 400, corsHeaders);
     }
 
     if (mediaId) {
@@ -98,14 +103,40 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }
 
     const token = generateRandomToken(24);
+    const shareTitle = body.title
+      ? String(body.title).trim().slice(0, 120)
+      : (rawMediaIds.length > 0 ? `${rawMediaIds.length} Shared Items` : null);
+
     await env.DB.prepare(
-      'INSERT INTO shares (token, media_id, folder_id, created_at, expires_at, views_count) VALUES (?, ?, ?, ?, ?, 0)'
-    ).bind(token, mediaId, folderId, now, expiresAt).run();
+      'INSERT INTO shares (token, media_id, folder_id, title, created_at, expires_at, views_count) VALUES (?, ?, ?, ?, ?, ?, 0)'
+    ).bind(
+      token,
+      rawMediaIds.length > 0 ? null : mediaId,
+      rawMediaIds.length > 0 ? null : folderId,
+      shareTitle,
+      now,
+      expiresAt
+    ).run();
+
+    if (rawMediaIds.length > 0) {
+      const BATCH_SIZE = 50;
+      for (let i = 0; i < rawMediaIds.length; i += BATCH_SIZE) {
+        const slice = rawMediaIds.slice(i, i + BATCH_SIZE);
+        const stmts = slice.map((id, idx) =>
+          env.DB.prepare(
+            'INSERT OR IGNORE INTO share_items (token, media_id, sort_order) VALUES (?, ?, ?)'
+          ).bind(token, id, i + idx)
+        );
+        await env.DB.batch(stmts);
+      }
+    }
 
     return jsonResponse({
       token,
-      media_id: mediaId,
-      folder_id: folderId,
+      media_id: rawMediaIds.length > 0 ? null : mediaId,
+      folder_id: rawMediaIds.length > 0 ? null : folderId,
+      title: shareTitle,
+      item_count: rawMediaIds.length || undefined,
       expires_at: expiresAt,
       created_at: now
     }, 201, corsHeaders);

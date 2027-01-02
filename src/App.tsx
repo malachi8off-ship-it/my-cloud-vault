@@ -74,6 +74,8 @@ function VaultApp() {
   // Modals & Drawers
   const [activeLightboxMedia, setActiveLightboxMedia] = useState<MediaItem | null>(null);
   const [shareMedia, setShareMedia] = useState<MediaItem | null>(null);
+  const [shareCollection, setShareCollection] = useState<{ mediaIds: string[]; title: string } | null>(null);
+  const [dateActionLoading, setDateActionLoading] = useState<string | null>(null);
   const [showSettingsTrash, setShowSettingsTrash] = useState(false);
   const [galleryUndoToast, setGalleryUndoToast] = useState<{ id: string; label: string } | null>(null);
 
@@ -91,10 +93,14 @@ function VaultApp() {
     return () => window.removeEventListener('vault-profile-changed' as any, handleProfileChange as any);
   }, []);
 
-  // Public Share route check (e.g. /s/:token)
+  // Public Share route check (supports /s/:token and /share/:token)
   const pathname = window.location.pathname;
   if (pathname.startsWith('/s/')) {
     const token = pathname.substring(3).replace(/\/$/, '');
+    return <PublicShareView token={token} />;
+  }
+  if (pathname.startsWith('/share/')) {
+    const token = pathname.substring(7).replace(/\/$/, '');
     return <PublicShareView token={token} />;
   }
 
@@ -389,6 +395,83 @@ function VaultApp() {
                   setCurrentTab('transfers');
                 }
               }}
+              onToggleSelectionMode={() => {
+                setSelectionMode(prev => {
+                  if (prev) setSelectedManualIds(new Set());
+                  return !prev;
+                });
+              }}
+              onShareSelected={() => {
+                if (selectedManualIds.size > 0) {
+                  setShareCollection({
+                    mediaIds: Array.from(selectedManualIds),
+                    title: `${selectedManualIds.size} Selected Items`
+                  });
+                }
+              }}
+              onSelectDateMedia={async (dateKey, loadedItems) => {
+                setDateActionLoading(dateKey);
+                try {
+                  const [y, m, d] = dateKey.split('-').map(Number);
+                  const dayStart = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+                  const dayEnd = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+                  const params = new URLSearchParams({
+                    startDate: String(dayStart),
+                    endDate: String(dayEnd),
+                    limit: '10000'
+                  });
+                  if (mediaTypeFilter !== 'all') params.append('type', mediaTypeFilter);
+                  if (uploaderFilter !== 'all') params.append('uploaded_by', uploaderFilter);
+                  if (folderFilter !== 'all') params.append('album_id', folderFilter);
+                  const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
+                  let ids = loadedItems.map(i => i.id);
+                  if (res.ok) {
+                    const data = await res.json() as any;
+                    if (Array.isArray(data.items) && data.items.length > 0) {
+                      ids = data.items.map((i: any) => i.id);
+                    }
+                  }
+                  setSelectionMode(true);
+                  setSelectedManualIds(prev => {
+                    const next = new Set(prev);
+                    ids.forEach(id => next.add(id));
+                    return next;
+                  });
+                } finally {
+                  setDateActionLoading(null);
+                }
+              }}
+              onShareDateFolder={async (dateKey, loadedItems) => {
+                setDateActionLoading(dateKey);
+                try {
+                  const [y, m, d] = dateKey.split('-').map(Number);
+                  const dayStart = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+                  const dayEnd = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+                  const params = new URLSearchParams({
+                    startDate: String(dayStart),
+                    endDate: String(dayEnd),
+                    limit: '10000'
+                  });
+                  if (mediaTypeFilter !== 'all') params.append('type', mediaTypeFilter);
+                  if (uploaderFilter !== 'all') params.append('uploaded_by', uploaderFilter);
+                  if (folderFilter !== 'all') params.append('album_id', folderFilter);
+                  const res = await ApiClient.fetchWithAuth(`/api/media?${params.toString()}`);
+                  let ids = loadedItems.map(i => i.id);
+                  if (res.ok) {
+                    const data = await res.json() as any;
+                    if (Array.isArray(data.items) && data.items.length > 0) {
+                      ids = data.items.map((i: any) => i.id);
+                    }
+                  }
+                  setShareCollection({
+                    mediaIds: ids,
+                    title: `${dateKey} (${ids.length} items)`
+                  });
+                } finally {
+                  setDateActionLoading(null);
+                }
+              }}
+              dateActionLoading={dateActionLoading}
               selectionMode={selectionMode}
               hasMore={hasMoreMedia}
               onLoadMore={loadMoreMedia}
@@ -665,6 +748,13 @@ function VaultApp() {
         <ShareModal
           media={shareMedia}
           onClose={() => setShareMedia(null)}
+        />
+      )}
+      {shareCollection && (
+        <ShareModal
+          mediaIds={shareCollection.mediaIds}
+          collectionTitle={shareCollection.title}
+          onClose={() => setShareCollection(null)}
         />
       )}
 

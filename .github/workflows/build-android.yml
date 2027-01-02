@@ -40,6 +40,8 @@ jobs:
         run: npm ci || npm install
 
       - name: Build Web Application
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://my-cloud-vault.pages.dev' }}
         run: npm run build
 
       - name: Sync Capacitor Android

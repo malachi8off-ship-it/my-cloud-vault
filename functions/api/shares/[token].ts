@@ -12,6 +12,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const token = params.token as string;
 
   try {
+    await env.DB.prepare('DELETE FROM share_items WHERE token = ?').bind(token).run();
     await env.DB.prepare('DELETE FROM shares WHERE token = ?').bind(token).run();
     await env.DB.prepare('DELETE FROM share_links WHERE token = ?').bind(token).run();
     return jsonResponse({ success: true }, 200, corsHeaders);
@@ -132,6 +133,27 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
           is_document: media.is_document,
           chunks: chunks.results || []
         }
+      }, 200, corsHeaders);
+    }
+
+    // Multi-item Collection Share (share_items)
+    const collectionFiles = await env.DB.prepare(`
+      SELECT m.id, m.file_name, m.mime_type, m.file_size, m.taken_at, m.uploaded_at, m.is_chunked, m.total_chunks, m.is_document,
+             CASE WHEN m.thumbnail_base64 IS NOT NULL THEN 1 ELSE 0 END AS has_thumbnail
+      FROM share_items si
+      JOIN media m ON m.id = si.media_id
+      WHERE si.token = ? AND m.deleted_at IS NULL
+      ORDER BY si.sort_order ASC, COALESCE(m.taken_at, m.uploaded_at) DESC
+    `).bind(share.token).all<MediaRecord & { has_thumbnail: number }>();
+
+    if ((collectionFiles.results || []).length > 0) {
+      return jsonResponse({
+        type: 'collection',
+        token: share.token,
+        title: share.title || `${collectionFiles.results!.length} Shared Items`,
+        expires_at: share.expires_at,
+        views_count: share.views_count + 1,
+        files: collectionFiles.results || []
       }, 200, corsHeaders);
     }
 

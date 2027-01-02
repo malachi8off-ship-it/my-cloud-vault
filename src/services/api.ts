@@ -5,8 +5,11 @@ import { ProfileService } from './profile';
 const TOKEN_KEY = 'cloudvault_auth_token';
 
 // Use VITE_API_BASE_URL when configured (required for native Capacitor APK builds);
-// otherwise default to relative /api/* paths for same-origin Cloudflare Pages web deployments.
-const RAW_API_URL = import.meta.env.VITE_API_BASE_URL || '';
+// on Capacitor native platforms, fall back to production Pages URL if env var was omitted at build time.
+// On web browsers, empty string uses same-origin relative /api/* paths.
+const DEFAULT_NATIVE_API_URL = 'https://my-cloud-vault.pages.dev';
+const RAW_API_URL = (import.meta.env.VITE_API_BASE_URL || '').trim()
+  || (Capacitor.isNativePlatform() ? DEFAULT_NATIVE_API_URL : '');
 export const API_BASE_URL = RAW_API_URL.replace(/\/$/, '');
 
 export class ApiClient {
@@ -117,6 +120,14 @@ export class ApiClient {
         body: JSON.stringify({ password: pinOrPassword.trim() })
       });
 
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        return {
+          success: false,
+          error: `Unexpected server response (HTTP ${res.status}) from ${this.getFullUrl('/api/auth/login')}`
+        };
+      }
+
       const data = await res.json() as any;
       if (!res.ok || !data.success) {
         return { success: false, error: data.error || 'Login failed' };
@@ -136,7 +147,15 @@ export class ApiClient {
     try {
       const res = await this.fetchWithAuth('/api/auth/check');
       if (res.ok) {
-        const data = await res.json() as any;
+        const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        return {
+          success: false,
+          error: `Unexpected server response (HTTP ${res.status}) from ${this.getFullUrl('/api/auth/login')}`
+        };
+      }
+
+      const data = await res.json() as any;
         return !!data.authenticated;
       }
       return false;
